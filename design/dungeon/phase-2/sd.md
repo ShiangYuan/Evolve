@@ -349,7 +349,7 @@ flowchart TD
 
 | 項目 | 做法 |
 | --- | --- |
-| 憑證 | 工作環境變數 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`（你設定）；工作環境需允許連到 `api.cloudflare.com` |
+| 憑證 | 權杖是雲端工作環境的網路密鑰，連 `api.cloudflare.com` 時由代理自動帶入 `Authorization` 標頭；執行 wrangler 時 `CLOUDFLARE_API_TOKEN` 給任意佔位值即可。`CLOUDFLARE_ACCOUNT_ID` 為環境變數。權杖 2027-12-11 到期 |
 | 首次部署 | `cd server && npx wrangler deploy`；`npx wrangler secret put ADMIN_KEY`（隨機產生，告訴你存放處） |
 | 網址 | `https://evolve-dungeon.<你的子網域>.workers.dev`，寫進 `src/dungeon/config.js` |
 | 更新 | 同一個 PR 內改程式後再 `wrangler deploy`；資料表變更以 `schema_version` 表做遞增遷移 |
