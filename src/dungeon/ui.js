@@ -1,4 +1,5 @@
-// Dungeon tab (SA FR-UI). Rendered with Vue like the other tabs; actions go through state.js.
+// Dungeon tab (phase 1 FR-UI, phase 2 SD section 8). Numbers about money come from the server view
+// (net.js session); hero, classes and relics stay local.
 import { global } from '../vars.js';
 import { loc } from '../locale.js';
 import { vBind, clearElement, gameLoop } from '../functions.js';
@@ -6,6 +7,8 @@ import { races } from '../races.js';
 import { config, STATS } from './config.js';
 import { expNeeded, trainCost, relicSlots } from './core.js';
 import * as state from './state.js';
+import { session } from './net.js';
+import * as online from './online.js';
 
 const EL = '#mTabDungeon';
 
@@ -33,15 +36,29 @@ function act(fn){
 
 const template = `
 <div class="dungeon">
+<div v-if="offline()" class="notification is-warning dungeonOffline">
+    {{ 'dungeon_net_offline' | t }} <button class="button is-small" :disabled="busy()" @click="retry()">{{ 'dungeon_net_retry' | t }}</button>
+</div>
+<p v-if="errorText()" class="has-text-danger dungeonError">{{ errorText() }}</p>
 <b-tabs class="resTabs" v-model="s.dungeonTabs" :animated="s.animated">
     <b-tab-item id="dungeonHero">
         <template slot="header">{{ 'dungeon_tab_hero' | t }}</template>
         <div v-if="!d.unlocked" class="dungeonBox">
             <p>{{ 'dungeon_locked' | t }}</p>
             <p>{{ unlockText() }}</p>
-            <button class="button" :disabled="!canUnlock()" @click="unlock()">{{ 'dungeon_unlock' | t }}</button>
+            <p class="has-text-grey">{{ 'dungeon_unlock_online' | t }}</p>
+            <button class="button" :disabled="!canUnlock() || busy()" @click="unlock()">{{ 'dungeon_unlock' | t }}</button>
         </div>
         <div v-else class="dungeonBox">
+            <div class="dungeonAccount">
+                <template v-if="me()">
+                    <b>{{ me().account.name }}</b>
+                    <span :class="session.online === false ? 'has-text-danger' : 'has-text-success'">● {{ (session.online === false ? 'dungeon_net_off' : 'dungeon_net_on') | t }}</span>
+                    <button class="button is-small" :disabled="busy()" @click="rename()">{{ 'dungeon_acc_rename' | t }}</button>
+                    <p>{{ walletText() }}</p>
+                </template>
+                <p v-else>{{ (hasAccount() ? 'dungeon_net_loading' : 'dungeon_acc_creating') | t }}</p>
+            </div>
             <p v-if="d.lastGain" class="has-text-success">{{ lastGainText() }}</p>
             <p>{{ 'dungeon_hero_level' | t }}: <b>{{ d.hero.level }}</b> / {{ cap() }}</p>
             <p>{{ 'dungeon_hero_exp' | t }}: {{ expText() }}</p>
@@ -60,12 +77,12 @@ const template = `
         <template slot="header">{{ 'dungeon_tab_class' | t }}</template>
         <div class="dungeonBox">
             <p>{{ matsText() }}</p>
-            <p v-if="busy()" class="has-text-warning">{{ 'dungeon_locked_run' | t }}</p>
+            <p v-if="locked()" class="has-text-warning">{{ 'dungeon_locked_run' | t }}</p>
             <div v-for="id in ownedClasses()" class="dungeonClass" :key="id">
                 <h3><b>{{ clsName(id) }}</b> Lv {{ d.hero.classes[id].lv }} / ${config.classMaxLevel}
                     <span v-if="id === d.hero.cls" class="has-text-success">({{ 'dungeon_equipped' | t }})</span></h3>
                 <button class="button is-small" :disabled="!canLevel(id)" @click="levelClass(id)">{{ levelText(id) }}</button>
-                <button class="button is-small" :disabled="busy() || id === d.hero.cls" @click="switchClass(id)">{{ 'dungeon_switch' | t }}</button>
+                <button class="button is-small" :disabled="locked() || id === d.hero.cls" @click="switchClass(id)">{{ 'dungeon_switch' | t }}</button>
                 <span v-for="(sk, i) in classSkills(id)">
                     <button v-if="!d.hero.classes[id].skills.includes(sk)" class="button is-small" :disabled="!canLearn(id, i)" @click="learn(id, i)">{{ learnText(sk, i) }}</button>
                     <span v-else class="tag is-info">{{ skillName(sk) }}</span>
@@ -85,28 +102,32 @@ const template = `
             <div v-for="r in d.relics" class="dungeonRelic" :key="r.id">
                 <span :class="'rarity' + r.rarity">{{ relicName(r) }}</span>
                 <span>{{ affixText(r) }}</span>
-                <button v-if="!equipped(r.id)" class="button is-small" :disabled="busy() || d.hero.relics.length >= slots()" @click="equip(r.id)">{{ 'dungeon_equip' | t }}</button>
-                <button v-else class="button is-small" :disabled="busy()" @click="unequip(r.id)">{{ 'dungeon_unequip' | t }}</button>
+                <button v-if="!equipped(r.id)" class="button is-small" :disabled="locked() || d.hero.relics.length >= slots()" @click="equip(r.id)">{{ 'dungeon_equip' | t }}</button>
+                <button v-else class="button is-small" :disabled="locked()" @click="unequip(r.id)">{{ 'dungeon_unequip' | t }}</button>
                 <button class="button is-small" :disabled="equipped(r.id)" @click="decompose(r.id)">{{ decomposeText(r) }}</button>
             </div>
         </div>
     </b-tab-item>
     <b-tab-item id="dungeonRun">
-        <template slot="header">{{ 'dungeon_tab_run' | t }}</template>
+        <template slot="header">{{ 'dungeon_tab_run' | t }}<span v-if="runDone()" class="tag is-danger dungeonBadge">!</span></template>
         <div class="dungeonBox">
             <p v-if="!d.unlocked">{{ 'dungeon_locked' | t }}</p>
-            <div v-else-if="!d.run">
+            <div v-else-if="!run()">
                 <p>{{ 'dungeon_pick_diff' | t }}</p>
-                <button v-for="diff in diffs" class="button" @click="start(diff)">{{ diffName(diff) }}</button>
+                <button v-for="diff in diffs" class="button" :disabled="!ready() || locked()" @click="start(diff)">{{ diffName(diff) }}</button>
             </div>
             <div v-else>
                 <p>{{ runHeader() }}</p>
-                <p v-for="f in revealedFloors()">{{ floorText(f) }}</p>
-                <p v-if="!d.run.done">{{ nextFloorText() }}</p>
+                <p v-for="f in run().floors">{{ floorText(f) }}</p>
+                <div v-if="!run().done">
+                    <p>{{ nextFloorText() }}</p>
+                    <progress class="progress is-small is-info" :value="run().revealed" :max="run().total"></progress>
+                    <p class="has-text-grey">{{ 'dungeon_run_away' | t }}</p>
+                </div>
                 <div v-else>
                     <p><b>{{ runResultText() }}</b></p>
-                    <p>{{ rewardText(d.run.rewards) }}</p>
-                    <button class="button" @click="claim()">{{ 'dungeon_claim' | t }}</button>
+                    <p>{{ rewardText(run().rewards) }}</p>
+                    <button class="button" :disabled="busy()" @click="claim()">{{ 'dungeon_claim' | t }}</button>
                 </div>
             </div>
             <h3 v-if="d.history.length">{{ 'dungeon_history' | t }}</h3>
@@ -114,16 +135,27 @@ const template = `
         </div>
     </b-tab-item>
     <b-tab-item id="dungeonShop">
-        <template slot="header">{{ 'dungeon_tab_shop' | t }}</template>
+        <template slot="header">{{ 'dungeon_tab_shop' | t }}<span v-if="items().length" class="tag is-danger dungeonBadge">{{ items().length }}</span></template>
         <div class="dungeonBox">
-            <p>{{ 'dungeon_coins' | t }}: <b>{{ d.coins }}</b> ({{ dailyText() }})</p>
-            <div v-for="item in shopItems" class="dungeonShopItem">
-                <span>{{ itemName(item) }}</span>
-                <span>{{ priceText(item) }}</span>
-                <button class="button is-small" :disabled="!canBuy(item)" @click="buy(item)">{{ 'dungeon_buy' | t }}</button>
-            </div>
+            <template v-if="me()">
+                <p>{{ 'dungeon_coins' | t }}: <b>{{ me().wallet.coins }}</b> ({{ dailyText() }})</p>
+                <p class="has-text-grey">{{ 'dungeon_reset_time' | t }}</p>
+                <div v-for="item in me().shop" class="dungeonShopItem">
+                    <span>{{ itemName(item.id) }}</span>
+                    <span>{{ priceText(item) }}</span>
+                    <button class="button is-small" :disabled="!canBuy(item)" @click="buy(item.id)">{{ 'dungeon_buy' | t }}</button>
+                </div>
+                <h3>{{ 'dungeon_pending' | t }} ({{ items().length }})
+                    <button v-if="items().length" class="button is-small dungeonClaimAll" :disabled="busy()" @click="claimItems(items().map(i => i.id))">{{ 'dungeon_claim_all' | t }}</button></h3>
+                <div v-for="it in items()" class="dungeonShopItem dungeonPending">
+                    <span>{{ itemName(it.kind) }}</span>
+                    <span class="has-text-grey">{{ timeText(it.t) }}</span>
+                    <button class="button is-small" :disabled="busy()" @click="claimItems([it.id])">{{ 'dungeon_claim_item' | t }}</button>
+                </div>
+            </template>
+            <p v-else>{{ 'dungeon_net_loading' | t }}</p>
             <h3>{{ 'dungeon_cards' | t }}</h3>
-            <div v-for="c in cardTypes" class="dungeonShopItem">
+            <div v-for="c in cardTypes" class="dungeonShopItem dungeonCard">
                 <span>{{ cardName(c) }} x{{ d.cards[c] }}</span>
                 <button class="button is-small" :disabled="!canUseCard(c)" @click="useCard(c)">{{ 'dungeon_use' | t }}</button>
             </div>
@@ -141,18 +173,43 @@ export function drawDungeon(){
         data: {
             s: global.settings,
             d: global.dungeon,
+            session,
             stats: STATS,
             diffs: Object.keys(config.dungeon.difficulty),
-            shopItems: Object.keys(config.shop),
             cardTypes: Object.keys(config.cards)
         },
         methods: {
-            busy(){ return state.runActive(global); },
+            me(){ return session.me; },
+            wallet(){ return session.me ? session.me.wallet : null; },
+            items(){ return session.me ? session.me.items : []; },
+            run(){ return session.me ? session.me.run : null; },
+            runDone(){ const r = this.run(); return !!(r && r.done); },
+            hasAccount(){ return state.hasAccount(global); },
+            busy(){ return session.busy; },
+            ready(){ return !!session.me && !session.busy && session.online !== false; },
+            offline(){ return session.online === false; },
+            locked(){ return state.runActive(global); },
+            errorText(){
+                const e = session.error;
+                if (!e || e === 'offline'){ return ''; }
+                const key = `dungeon_err_${e}`;
+                const txt = loc(key);
+                return txt === key ? loc('dungeon_err_server_error') : txt;
+            },
+            retry(){ return online.retry(); },
             canUnlock(){ return state.canUnlock(global); },
-            unlock: act(state.unlock),
+            unlock(){ return online.unlockOnline(); },
             unlockText(){
                 const c = state.unlockCost(global);
                 return loc('dungeon_unlock_cost', [c.amount, loc(`resource_${c.res}_name`)]);
+            },
+            rename(){
+                const name = window.prompt(loc('dungeon_acc_rename_prompt'), session.me ? session.me.account.name : '');
+                if (name){ online.renameOnline(name); }
+            },
+            walletText(){
+                const w = this.wallet();
+                return loc('dungeon_wallet', [w.coins, w.train, w.arcane, w.proof]);
             },
             cap(){ return state.heroCap(global); },
             expText(){
@@ -181,27 +238,27 @@ export function drawDungeon(){
             clsName(id){ return loc(`dungeon_class_${id}`); },
             skillName(id){ return loc(`dungeon_skill_${id}`); },
             matsText(){
-                const m = global.dungeon.mats;
-                return loc('dungeon_mats', [m.train, m.arcane, m.proof]);
+                const w = this.wallet();
+                return w ? loc('dungeon_mats', [w.train, w.arcane, w.proof]) : loc('dungeon_net_loading');
             },
             ownedClasses(){ return Object.keys(global.dungeon.hero.classes); },
             classSkills(id){ return config.classes[id].skills; },
-            canLevel(id){ return state.canLevelClass(global, id); },
-            levelClass: act(state.levelClass),
+            canLevel(id){ return this.ready() && state.canLevelClassOnline(global, id, this.wallet()); },
+            levelClass(id){ return online.spendOnline('train', id); },
             levelText(id){
                 const c = global.dungeon.hero.classes[id];
                 return c.lv >= config.classMaxLevel ? loc('dungeon_max') : loc('dungeon_train', [trainCost(c.lv)]);
             },
             switchClass: act(state.switchClass),
-            canLearn(id, i){ return state.canLearnSkill(global, id, i); },
-            learn: act(state.learnSkill),
+            canLearn(id, i){ return this.ready() && state.canLearnSkillOnline(global, id, i, this.wallet()); },
+            learn(id, i){ return online.spendOnline('skill', id, i); },
             learnText(sk, i){ return loc('dungeon_learn', [loc(`dungeon_skill_${sk}`), config.skillLevels[i], config.skillCost[i]]); },
             promotable(){
                 return Object.keys(config.classes).filter(id => config.classes[id].from && !global.dungeon.hero.classes[id]);
             },
             fromOf(id){ return config.classes[id].from; },
-            canPromote(id){ return state.canPromote(global, id); },
-            promote: act(state.promote),
+            canPromote(id){ return this.ready() && state.canPromoteOnline(global, id, this.wallet()); },
+            promote(id){ return online.spendOnline('promote', id); },
             promoteText(){
                 const p = config.promote;
                 return loc('dungeon_promote', [p.heroLevel, p.classLevel, p.proof]);
@@ -214,58 +271,46 @@ export function drawDungeon(){
             decompose: act(state.decomposeRelic),
             decomposeText(r){ return loc('dungeon_decompose', [config.rarity[r.rarity].decomposeExp]); },
             diffName(diff){ return loc(`dungeon_diff_${diff}`); },
-            start(diff){
-                const ok = state.startRun(global, diff, Date.now());
-                refreshDungeonUI();
-                return ok;
-            },
+            start(diff){ return online.startRunOnline(diff); },
             runHeader(){
-                const r = global.dungeon.run;
-                return loc('dungeon_run_header', [this.diffName(r.diff), this.clsName(r.snapshot.cls)]);
-            },
-            revealedFloors(){
-                const r = global.dungeon.run;
-                return r.result.floors.slice(0, r.revealed);
+                const r = this.run();
+                return loc('dungeon_run_header', [this.diffName(r.diff), this.clsName(r.cls)]) + ' · ' + this.timeText(r.start);
             },
             floorText(f){
                 return loc(f.win ? 'dungeon_floor_win' : 'dungeon_floor_lose', [f.floor, f.rounds, f.dealt, f.taken]);
             },
             nextFloorText(){
-                const r = global.dungeon.run;
-                const left = Math.max(0, r.start + (r.revealed + 1) * config.dungeon.floorMs - Date.now());
+                const r = this.run();
+                const skew = session.me.serverTime - session.lastSync;
+                const left = Math.max(0, r.start + (r.revealed + 1) * r.floorMs - (Date.now() + skew));
                 return loc('dungeon_next_floor', [r.revealed + 1, Math.ceil(left / 1000)]);
             },
             runResultText(){
-                const r = global.dungeon.run;
-                return r.result.cleared ? loc('dungeon_run_cleared') : loc('dungeon_run_failed', [r.result.floors.length]);
+                const r = this.run();
+                return r.cleared ? loc('dungeon_run_cleared') : loc('dungeon_run_failed', [r.floors.length]);
             },
             rewardText(rw){ return loc('dungeon_rewards', [rw.coins, rw.train, rw.arcane, rw.proof]); },
-            claim(){
-                const ok = state.claimRun(global, Date.now());
-                refreshDungeonUI();
-                return ok;
-            },
+            claim(){ return online.claimRunOnline(); },
             historyText(h){
                 const floors = h.floors.filter(f => f.win).length;
                 return loc('dungeon_history_row', [new Date(h.t).toLocaleString(), this.diffName(h.diff), this.clsName(h.cls), floors, h.rewards.coins]);
             },
-            dailyText(){ return loc('dungeon_daily', [global.dungeon.daily.key === state.todayKey(Date.now()) ? global.dungeon.daily.coins : 0, config.rewards.dailyCap]); },
+            timeText(t){ return new Date(t).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); },
+            dailyText(){ return loc('dungeon_daily', [session.me.today.coins, config.rewards.dailyCap]); },
             itemName(item){ return loc(`dungeon_item_${item}`); },
             priceText(item){
-                const def = config.shop[item];
-                const left = state.shopRemaining(global, item, Date.now());
-                let txt = loc('dungeon_price', [def.price]);
-                if (def.daily){ txt += ' ' + loc('dungeon_daily_left', [left]); }
-                if (def.weekly){ txt += ' ' + loc('dungeon_weekly_left', [left]); }
+                let txt = loc('dungeon_price', [item.price]);
+                if (item.daily){ txt += ' ' + loc('dungeon_daily_left', [item.left]); }
+                if (item.weekly){ txt += ' ' + loc('dungeon_weekly_left', [item.left]); }
                 return txt;
             },
-            canBuy(item){ return state.canBuy(global, item, Date.now()); },
-            buy(item){
-                const ok = state.buy(global, item, Date.now());
-                refreshDungeonUI();
-                return ok;
+            canBuy(item){ return this.ready() && session.me.wallet.coins >= item.price && (item.left === null || item.left > 0); },
+            buy(id){ return online.buyOnline(id); },
+            claimItems(ids){ return online.claimItemsOnline(ids); },
+            cardName(c){
+                const dur = state.cardDuration(c);
+                return loc(`dungeon_card_${c}`) + loc(dur.unit === 'min' ? 'dungeon_card_minutes' : 'dungeon_card_hours', [dur.n]);
             },
-            cardName(c){ return loc(`dungeon_card_${c}`, [Math.round(config.cards[c] * SECONDS_PER_ACCEL_DAY / 3600)]); },
             canUseCard(c){ return state.canUseCard(global, c); },
             useCard(c){
                 const wasActive = state.cardPoolActive(global);

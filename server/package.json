@@ -1,0 +1,19 @@
+{
+  "name": "evolve-dungeon-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "\"$npm_node_execpath\" node_modules/wrangler/bin/wrangler.js dev",
+    "deploy": "\"$npm_node_execpath\" node_modules/wrangler/bin/wrangler.js deploy",
+    "test": "\"$npm_node_execpath\" node_modules/vitest/vitest.mjs run"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.173.1"
+  },
+  "//": "Scripts call node via $npm_node_execpath because the repo root pins Node 16 in node_modules/.bin, which npm would otherwise put first on PATH."
+}

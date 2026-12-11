@@ -1,9 +1,11 @@
 // Integration test for the phase 1 dungeon (test plan section IT).
 // Runs the built game (evolve/main.js) in headless Chromium, plays real resets and writes the test saves.
 //
+//   cd server && npm run dev            # phase 2: unlocking needs the dungeon server
 //   npm run build && node test/it/dungeon.it.mjs
 //
 // Options (environment variables):
+//   DUNGEON_SERVER  local dungeon server (default http://127.0.0.1:8787); runs and the shop are tested in dungeon-online.it.mjs
 //   EVOLVE_CDN_DIR  folder with the unpkg libraries (jquery, vue, buefy, ...) when unpkg.com is not reachable
 //   IT_OUT          folder for screenshots (default: system temp folder)
 //   IT_FIXTURES=1   rewrite test/fixtures/*.txt with the saves made during the run
@@ -44,11 +46,12 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
     res.end(readFileSync(f));
 });
-await new Promise(r => server.listen(0, r));
+await new Promise(r => server.listen(8123, r));   // port must be in the server's ALLOWED_ORIGINS
 const URL_BASE = `http://localhost:${server.address().port}/`;
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+await context.addInitScript(u => localStorage.setItem('dungeonServer', u), process.env.DUNGEON_SERVER || 'http://127.0.0.1:8787');
 const errors = [];
 
 async function routes(page){
@@ -209,7 +212,7 @@ await step('IT-UI-2 dungeon tab shows right of settings after a reset', async ()
 await step('IT-UNL-1 unlock with plasmids in the UI', async () => {
     await openDungeon(0);
     await page.click('#mTabDungeon #dungeonHero button');
-    const s = await freshSave();
+    const s = await waitSave(x => x.dungeon.unlocked && !!x.dungeon.account);
     assert.equal(s.dungeon.unlocked, true);
     assert.equal(s.prestige.Plasmid.count, 25);
     await page.screenshot({ path: path.join(OUT, 'unlocked-en.png') });
@@ -225,28 +228,6 @@ await step('IT-RST-1 MAD after unlocking grants exp and a relic', async () => {
     assert.equal(s.dungeon.relics[0].rarity, config.resets.mad);
     assert.equal(s.dungeon.hero.level, 2);
     await waitSave(x => /last reset gave your hero 100 EXP/.test(JSON.stringify(x.lastMsg)));
-});
-
-await step('IT-DGN-1 run reveals floors over time and pays out', async () => {
-    await evolveToCivilization();
-    await openDungeon(3);
-    await page.click('#mTabDungeon #dungeonRun .button');
-    let s = await freshSave();
-    assert.ok(s.dungeon.run, 'run started');
-    const total = s.dungeon.run.result.floors.length;
-    await page.clock.fastForward('02:10');
-    s = await waitSave(x => x.dungeon.run.revealed >= 1);
-    assert.equal(s.dungeon.run.revealed, 1);
-    await page.clock.fastForward('20:00');
-    s = await waitSave(x => x.dungeon.run.done);
-    assert.equal(s.dungeon.run.revealed, total);
-    const rewards = s.dungeon.run.rewards;
-    await page.click('#mTabDungeon #dungeonRun .dungeonBox > div .button');
-    s = await waitSave(x => x.dungeon.run === null);
-    assert.equal(s.dungeon.run, null);
-    assert.equal(s.dungeon.coins, rewards.coins);
-    assert.equal(s.dungeon.history.length, 1);
-    await page.screenshot({ path: path.join(OUT, 'run-claimed-en.png') });
 });
 
 // Late-game save: made from the live game plus a generated dungeon state.
@@ -306,12 +287,9 @@ await step('IT-LATE-1 late-game save loads in Traditional Chinese', async () => 
 
 await step('IT-ACC-1 speed card fills the pool, which drains when no native accel time is left', async () => {
     await openDungeon(4);
-    await page.click('#mTabDungeon #dungeonShop .dungeonShopItem:nth-of-type(1) .button');   // buy small card
     let s = await freshSave();
-    assert.equal(s.dungeon.coins, 1500 - config.shop.card_small.price);
-    assert.equal(s.dungeon.cards.small, 3);
     const at = s.settings.at;
-    await page.locator('#mTabDungeon #dungeonShop .dungeonShopItem', { hasText: '小加速卡（' }).locator('.button').click();
+    await page.locator('#mTabDungeon #dungeonShop .dungeonCard', { hasText: '小加速卡（' }).locator('.button').click();
     s = await freshSave();
     const pool = s.dungeon.cardAt;
     assert.ok(pool > 0 && pool <= config.cards.small);

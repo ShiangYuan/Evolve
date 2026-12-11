@@ -232,3 +232,16 @@ export function weekKey(date){
     const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
     return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
+
+// Taiwan time (UTC+8) keys shared by the server and the client: days start 00:00, weeks start Monday.
+const TW_OFFSET = 8 * 3600000;
+
+export function dayKeyTW(t){
+    const d = new Date(t + TW_OFFSET);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function weekKeyTW(t){
+    const s = new Date(t + TW_OFFSET);
+    return weekKey(new Date(s.getUTCFullYear(), s.getUTCMonth(), s.getUTCDate()));
+}

@@ -106,5 +106,18 @@ export const config = {
         train_pack: { price: 120, mats: { train: 10 } }
     },
     cards: { small: 360, mid: 1440, large: 4320 },
-    cardPoolMax: 103680
+    cardPoolMax: 103680,
+
+    // Phase 2 backend. `url` is set after the first deploy; localStorage.dungeonServer overrides it for local dev.
+    server: {
+        url: 'https://evolve-dungeon.evolve-dungeon-server.workers.dev',
+        timeoutMs: 10000,
+        syncMs: 60000,
+        migrateCap: { coins: 10000, train: 1000, arcane: 1000, proof: 1000 },
+        signupsPerIpDay: 5,
+        maxAccounts: 200,
+        requestsPerMinute: 60,
+        snapshotStatMax: 10000,
+        claimedItemsKeep: 200
+    }
 };

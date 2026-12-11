@@ -537,9 +537,13 @@ vBind({
     data: {
         city: global.city,
         race: global.race,
-        s: global.settings
+        s: global.settings,
+        dg: global.dungeon
     },
     methods: {
+        dungeonPoolTip(){
+            return loc('dungeon_pool_tip');
+        },
         sign(){
             return seasonDesc('sign');
         },

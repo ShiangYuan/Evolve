@@ -28,7 +28,11 @@ export function defaultDungeon(){
         daily: { key: '', coins: 0, cleared: false, buys: {} },
         weekly: { key: '', buys: {} },
         run: null,
-        history: []
+        history: [],
+        // Phase 2: the server account bound to this save, and server item IDs already applied.
+        account: null,
+        migrated: false,
+        claimedItems: []
     };
 }
 
@@ -276,7 +280,7 @@ export function startRun(g, diff, now){
 // Advances the run by real time. Returns the floors newly revealed (for messages).
 export function tickRun(g, now){
     const run = g.dungeon.run;
-    if (!run || run.done){ return []; }
+    if (!run || run.done || run.server){ return []; }
     const total = run.result.floors.length;
     const target = Math.min(total, Math.floor((now - run.start) / config.dungeon.floorMs));
     const revealed = [];
@@ -357,4 +361,120 @@ export function consumeCardPool(g){
     if (!cardPoolActive(g)){ return false; }
     g.dungeon.cardAt--;
     return true;
+}
+
+// ---- Phase 2: server-backed helpers (pure; the network calls live in online.js) ----
+
+export function hasAccount(g){
+    return !!(g.dungeon && g.dungeon.account && g.dungeon.account.id);
+}
+
+// Local coins and materials to import once when the account is created (FR-MIG-1).
+export function migratePayload(g){
+    const d = g.dungeon;
+    if (d.migrated){ return undefined; }
+    return { coins: d.coins || 0, train: d.mats.train || 0, arcane: d.mats.arcane || 0, proof: d.mats.proof || 0 };
+}
+
+// Stores the new account in the save and clears the local wallet, which the server now owns.
+export function applyAccount(g, account){
+    const d = g.dungeon;
+    d.account = { id: account.id, secret: account.secret };
+    d.migrated = account.id;
+    d.coins = 0;
+    d.mats = { train: 0, arcane: 0, proof: 0 };
+    d.daily = { key: '', coins: 0, cleared: false, buys: {} };
+    d.weekly = { key: '', buys: {} };
+}
+
+// Finishes a phase 1 local run at once so its rewards are part of the import.
+export function settleLocalRun(g, now){
+    const run = g.dungeon.run;
+    if (!run || run.server){ return false; }
+    tickRun(g, run.start + config.dungeon.floorMs * run.result.floors.length);
+    return claimRun(g, now);
+}
+
+const CARD_OF_ITEM = { card_small: 'small', card_mid: 'mid', card_large: 'large' };
+
+// Adds claimed server items to the local card bag once each (FR-SHP-3). Returns how many were added.
+export function applyClaimedItems(g, claimed){
+    const d = g.dungeon;
+    let added = 0;
+    (claimed || []).forEach(function(it){
+        const card = CARD_OF_ITEM[it.kind];
+        if (!card || d.claimedItems.includes(it.id)){ return; }
+        d.cards[card]++;
+        d.claimedItems.push(it.id);
+        added++;
+    });
+    if (d.claimedItems.length > config.server.claimedItemsKeep){
+        d.claimedItems = d.claimedItems.slice(-config.server.claimedItemsKeep);
+    }
+    return added;
+}
+
+// Server-paid class changes: the server already took the materials, so only the local level changes.
+export function applyLevelClass(g, cls){
+    const c = g.dungeon.hero.classes[cls];
+    if (!c || c.lv >= config.classMaxLevel){ return false; }
+    c.lv++;
+    return true;
+}
+
+export function applyLearnSkill(g, cls, idx){
+    const c = g.dungeon.hero.classes[cls];
+    const skill = config.classes[cls].skills[idx];
+    if (!c || !skill || c.skills.includes(skill)){ return false; }
+    c.skills.push(skill);
+    return true;
+}
+
+export function applyPromote(g, adv){
+    if (g.dungeon.hero.classes[adv] || !config.classes[adv]){ return false; }
+    g.dungeon.hero.classes[adv] = { lv: 1, skills: [] };
+    return true;
+}
+
+// Requirement checks without the material cost (the server checks the cost).
+export function canLevelClassOnline(g, cls, wallet){
+    const c = g.dungeon.hero.classes[cls];
+    return !!c && c.lv < config.classMaxLevel && !!wallet && wallet.train >= trainCost(c.lv);
+}
+
+export function canLearnSkillOnline(g, cls, idx, wallet){
+    const c = g.dungeon.hero.classes[cls];
+    const skill = c && config.classes[cls].skills[idx];
+    return !!skill && !c.skills.includes(skill) && c.lv >= config.skillLevels[idx] && !!wallet && wallet.arcane >= config.skillCost[idx];
+}
+
+export function canPromoteOnline(g, adv, wallet){
+    const def = config.classes[adv];
+    const h = g.dungeon.hero;
+    if (!def || !def.from || h.classes[adv]){ return false; }
+    const base = h.classes[def.from];
+    return h.level >= config.promote.heroLevel && !!base && base.lv >= config.promote.classLevel && !!wallet && wallet.proof >= config.promote.proof;
+}
+
+// The snapshot sent to the server: only what the simulation needs.
+export function runSnapshot(g){
+    const s = heroSnapshot(g);
+    return { cls: s.cls, stats: s.stats, skills: s.skills };
+}
+
+// Marks the hero as away while the server run is open (keeps the phase 1 lock).
+export function markServerRun(g, run){
+    g.dungeon.run = run ? { server: true, id: run.id, diff: run.diff, start: run.start, snapshot: { cls: run.cls } } : null;
+}
+
+export function pushHistory(g, claimed){
+    const d = g.dungeon;
+    d.history.unshift({ t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards });
+    if (d.history.length > config.dungeon.historyMax){ d.history.length = config.dungeon.historyMax; }
+}
+
+// Card names: under one hour show minutes (phase 1 showed "0 hours" for the small card).
+export function cardDuration(type){
+    const seconds = config.cards[type] * 2.5;
+    return seconds < 3600 ? { n: Math.round(seconds / 60), unit: 'min' } : { n: Math.round(seconds / 3600), unit: 'hour' };
 }
