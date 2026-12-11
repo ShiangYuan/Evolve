@@ -98,6 +98,7 @@
 | IT-ON-7 | 未解鎖的存檔跑 1 分鐘 | 沒有任何對伺服器的請求 |
 | IT-ON-8 | 已建立帳號時打開設定頁匯出區 | 看到帳號密鑰提示 |
 | IT-ON-9 | 繁中與英文截圖每個子頁 | 文字正確、無溢出 |
+| IT-ON-12 | 使用加速卡後看頂端列 | 出現卡池倒數並逐日減少；卡池用完後消失 |
 
 ### 2.4 部署後冒煙（`server/scripts/smoke.mjs`）
 
@@ -139,6 +140,7 @@
 | FR-SHP-2 | SV-SHP-4、5 |
 | FR-SHP-3 | SV-ITM-1、2，ST-ITM-1、2，IT-ON-4 |
 | FR-SHP-4 | 階段 1 的 ST-ACC 系列 |
+| FR-SHP-5 | IT-ON-12 |
 | FR-NET-1 到 3 | ST-NET-1、2，IT-ON-5、7 |
 | FR-ADM-1 到 3 | SV-ADM-1 到 3 |
 | FR-MIG-1 | SV-MIG-1、2，ST-MIG-1、2，IT-ON-1 |
