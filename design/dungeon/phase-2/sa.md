@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 | --- | --- |
 | 版本 | v0.4 |
-| 狀態 | 待確認 |
+| 狀態 | 已確認 |
 | 上層文件 | [系統大綱](https://claude.ai/artifact/CioLetrk7736BqTqPkdqn1)、[專案進度規劃](https://claude.ai/artifact/1BfiJ6iRE5jc6Ep6X8uewb)、`../phase-1/sa.md` |
 | 後續文件 | `sd.md`、`test-plan.md`，本文件確認後撰寫 |
 

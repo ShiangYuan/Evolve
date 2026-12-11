@@ -928,6 +928,7 @@ export function index(){
                     <span id="pausegame"></span>
                 </span>
             </span>
+            <b-tooltip :label="dungeonPoolTip()" v-show="dg.cardAt > 0" :aria-label="dungeonPoolTip()" position="is-bottom" size="is-small" multilined animated><span class="atime dungeonPool has-text-info">&#x1F0A0; {{ dg.cardAt | remain }}</span></b-tooltip>
         </span>
         <span class="version" id="versionLog"><a href="wiki.html#changelog" target="_blank"></a></span>
     </div>`);
@@ -1455,6 +1456,7 @@ export function index(){
             <button class="button" @click="saveImport">{{ 'import' | label }}</button>
             <button class="button" @click="saveExport">{{ 'export' | label }}</button>
             <button class="button" @click="saveExportFile">{{ 'export_file' | label }}</button>
+            <p class="has-text-warning dungeonExportWarn" v-show="s.showDungeon">${loc('dungeon_export_warn')}</p>
             <button class="button right" @click="restoreGame"><span class="settings9" aria-label="${loc('settings9')}">{{ 'restore' | label }}</span></button>
         </div>
         <div class="reset">

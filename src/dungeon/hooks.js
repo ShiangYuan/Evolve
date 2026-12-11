@@ -6,6 +6,7 @@ import { messageQueue } from '../functions.js';
 import { races } from '../races.js';
 import * as state from './state.js';
 import { refreshDungeonUI } from './ui.js';
+import { autoSync } from './online.js';
 
 function safe(name, fn, fallback){
     try {
@@ -46,17 +47,11 @@ export function dungeonTick(now){
             gain.shown = true;
             messageQueue(loc('dungeon_msg_reset_gain', [gain.exp, gain.levels]), 'info', false, ['events']);
         }
-        const run = global.dungeon.run;
-        if (!run || run.done){ return; }
-        const floors = state.tickRun(global, now);
-        floors.forEach(function(f){
-            const key = f.win ? 'dungeon_msg_floor_win' : 'dungeon_msg_floor_lose';
-            messageQueue(loc(key, [f.floor]), f.win ? 'success' : 'danger', false, ['events']);
-        });
-        if (global.dungeon.run.done){
-            messageQueue(loc('dungeon_msg_run_done'), 'info', false, ['events']);
+        // Phase 2: everything goes through the server. A phase 1 local run is settled when the account is created.
+        if (global.dungeon.unlocked){
+            autoSync(now, global.settings.civTabs === 8);
         }
-        if (floors.length > 0){
+        if (global.settings.civTabs === 8){
             refreshDungeonUI();
         }
     });

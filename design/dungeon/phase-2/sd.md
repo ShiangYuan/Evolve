@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 | --- | --- |
 | 版本 | v0.5 |
-| 狀態 | 待確認 |
+| 狀態 | 已確認 |
 | 依據 | `sa.md` v0.2、`../phase-1/sd.md` |
 
 ## 1. 設計原則
@@ -154,7 +154,7 @@ CREATE TABLE requests (              -- 重送防護，保留 7 天
 
 | 方法與路徑 | 內容 |
 | --- | --- |
-| `PUT /admin/settings` | `{max_accounts}` |
+| `PUT /admin/settings` | `{max_accounts, signups_per_ip_day}`（兩者皆可調整） |
 | `GET /admin/accounts` | 帳號、錢包、停用狀態 |
 | `GET /admin/accounts/:id/transactions` | 交易紀錄 |
 | `POST /admin/accounts/:id/disable`、`/enable` | 停用、恢復 |
@@ -351,7 +351,7 @@ flowchart TD
 | --- | --- |
 | 憑證 | 權杖是雲端工作環境的網路密鑰，連 `api.cloudflare.com` 時由代理自動帶入 `Authorization` 標頭；執行 wrangler 時 `CLOUDFLARE_API_TOKEN` 給任意佔位值即可。`CLOUDFLARE_ACCOUNT_ID` 為環境變數。權杖 2027-12-11 到期 |
 | 首次部署 | `cd server && npx wrangler deploy`；`npx wrangler secret put ADMIN_KEY`（隨機產生，告訴你存放處） |
-| 網址 | `https://evolve-dungeon.<你的子網域>.workers.dev`，寫進 `src/dungeon/config.js` |
+| 網址 | `https://evolve-dungeon.evolve-dungeon-server.workers.dev`，寫進 `src/dungeon/config.js` |
 | 更新 | 同一個 PR 內改程式後再 `wrangler deploy`；資料表變更以 `schema_version` 表做遞增遷移 |
 | 額度 | 部署前核對 Workers 與 Durable Objects 免費額度；本設計每位玩家每小時約 60 次以內的請求 |
 
