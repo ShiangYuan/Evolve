@@ -2,7 +2,7 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 版本 | v0.2 |
+| 版本 | v0.3 |
 | 狀態 | 待確認 |
 | 依據 | `sa.md` v0.2、`../phase-1/sd.md` |
 
@@ -70,10 +70,11 @@ CREATE TABLE accounts (
   disabled INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
-CREATE TABLE invites (
-  code TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
-  used_by TEXT, used_at INTEGER
+CREATE TABLE signups (              -- 每個 IP 每日建立數（只存 IP 的雜湊）
+  ip_hash TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL,
+  PRIMARY KEY (ip_hash, day)
 );
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);  -- max_accounts 等
 CREATE TABLE wallets (
   account_id TEXT PRIMARY KEY,
   coins INTEGER NOT NULL DEFAULT 0, train INTEGER NOT NULL DEFAULT 0,
@@ -116,13 +117,13 @@ CREATE TABLE requests (              -- 重送防護，保留 7 天
 
 ## 5. API
 
-所有回應都是 JSON。玩家請求帶 `Authorization: Bearer <帳號ID>.<密鑰>`（取自存檔的 `global.dungeon.account`）；會改錢包的請求帶 `reqId`（前端產生的 UUID）。
+所有回應都是 JSON。玩家請求帶 `Authorization: Bearer <帳號ID>.<密鑰>`（取自存檔的 `global.dungeon.account`）；會改錢包的請求帶 `reqId`（前端產生的 UUID）。建立帳號的 `reqId` 讓斷線重送不會建出兩個帳號。
 
 ### 5.1 玩家
 
 | 方法與路徑 | 內容 | 回應 |
 | --- | --- | --- |
-| `POST /v1/accounts` | `{invite, name, migrate:{coins,train,arcane,proof}}` | `{account:{id, secret}, me}`；邀請碼失效 |
+| `POST /v1/accounts` | `{reqId, migrate:{coins,train,arcane,proof}}` | `{account:{id, secret}, me}`；預設名稱「冒險者 #四位數字」；IP 每日上限或總數上限時 429 `signup_limit` |
 | `GET /v1/me` | — | `me`（見下） |
 | `PATCH /v1/me` | `{name}` | `me` |
 | `POST /v1/runs` | `{reqId, diff, snapshot}` | `me` |
@@ -153,14 +154,14 @@ CREATE TABLE requests (              -- 重送防護，保留 7 天
 
 | 方法與路徑 | 內容 |
 | --- | --- |
-| `POST /admin/invites` | `{count}` → 新邀請碼清單 |
+| `PUT /admin/settings` | `{max_accounts}` |
 | `GET /admin/accounts` | 帳號、錢包、停用狀態 |
 | `GET /admin/accounts/:id/transactions` | 交易紀錄 |
 | `POST /admin/accounts/:id/disable`、`/enable` | 停用、恢復 |
 | `POST /admin/accounts/:id/transfer` | `{to}`：把錢包與未領取道具轉到另一個帳號，原帳號停用（存檔遺失時用） |
 | `POST /admin/accounts/:id/grant` | `{coins,train,arcane,proof,items:[kind...],note}`，記為 `admin` 交易 |
 
-`server/scripts/admin.mjs` 包裝成指令：`node scripts/admin.mjs invites 3`、`... accounts`、`... grant <id> --coins 500` 等。
+`server/scripts/admin.mjs` 包裝成指令：`node scripts/admin.mjs settings --max-accounts 300`、`... accounts`、`... grant <id> --coins 500` 等。
 
 ### 5.3 錯誤格式
 
@@ -175,9 +176,9 @@ sequenceDiagram
     participant U as 玩家
     participant C as 前端
     participant S as 伺服器
-    U->>C: 輸入邀請碼、名稱
-    C->>S: POST /v1/accounts {invite, name, migrate}
-    S->>S: 檢查邀請碼、建立帳號、匯入錢包（reason=migrate）
+    U->>C: 按下解鎖（花質粒，階段 1）
+    C->>S: POST /v1/accounts {reqId, migrate}
+    S->>S: 檢查 IP 與總數上限、建立帳號、匯入錢包（reason=migrate）
     S-->>C: {account:{id, secret}, me}
     C->>C: 存檔寫 account={id, secret}、migrated=帳號ID，本地幣與素材清零，立即存檔
     C-->>U: 顯示帳號已建立（提示：換電腦時匯出、匯入存檔即可）
@@ -246,16 +247,14 @@ sequenceDiagram
 
 ### 8.1 畫面線框
 
-**英雄頁：未登入**
+**英雄頁：帳號建立中或失敗**（解鎖後自動建立，平常不會停在這裡）
 
 ```
 ┌ 地下城 ─────────────────────────────────────────────┐
 │ [英雄] 職業  遺物  副本  商店                          │
 ├─────────────────────────────────────────────────────┤
 │ ┌ 地下城帳號 ───────────────────────────────────┐   │
-│ │ 建立帳號後才能出征與使用商店。                 │   │
-│ │ 邀請碼 [__________]  名稱 [__________]         │   │
-│ │ [建立帳號]                                     │   │
+│ │ 正在建立地下城帳號…（或：建立失敗 [重試]）      │   │
 │ │ 帳號綁定這份存檔；換電腦時匯出、匯入存檔即可。 │   │
 │ │ ⓘ 建立時會匯入此存檔的 120 幣與素材（一次）     │   │
 │ └────────────────────────────────────────────────┘   │
@@ -311,8 +310,9 @@ flowchart TD
     A[打開地下城頁籤] --> B{已解鎖?}
     B -- 否 --> B1[解鎖畫面（階段 1）]
     B -- 是 --> C{存檔有帳號?}
-    C -- 否 --> D[帳號區：輸入邀請碼建立]
+    C -- 否 --> D[自動 POST /v1/accounts]
     D -->|成功| E[寫入存檔並立即存檔]
+    D -->|失敗| G
     E --> F
     C -- 是 --> F[同步 me]
     F -->|失敗| G[離線橫幅 + 本地功能可用]
@@ -349,7 +349,7 @@ flowchart TD
 ## 10. 安全
 
 - 帳號密鑰 32 位元組隨機值，伺服器只存 SHA-256。存檔遺失時沒有自助復原，由管理者把錢包轉到新帳號（`POST /admin/accounts/:id/transfer {to}`）。
-- 邀請碼 8 字元、一次性。
+- 建立帳號的防濫用：IP 只以「IP + 伺服器密鑰」的雜湊保存；同 IP 每日 5 個、總數 200（可由管理指令調整）。
 - 英雄快照檢查：職業存在、技能屬於該職業、六項能力值為 0 到 10000 的整數。超出就拒絕（簡單防呆，完整上限檢查在階段 3）。
 - 每個帳號每分鐘最多 60 個請求（Durable Object 內計數），超過回 429。
 - `ADMIN_KEY` 只存在 Worker 密鑰與你的電腦，不進 repo。
