@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 | --- | --- |
 | 版本 | v0.1 草稿 |
-| 狀態 | 待確認 |
+| 狀態 | 已確認（2026-12-11） |
 | 依據 | `sa.md` v0.2（已確認） |
 | 對應測試 | `test-plan.md` |
 
@@ -96,12 +96,12 @@ global.dungeon = {
 | --- | --- | --- | --- |
 | `src/vars.js` | 存檔載入後的預設值區（`global.prestige` 初始化附近） | 呼叫 `ensureDungeon()` 建立或升級 `global.dungeon`；補 `global.settings.showDungeon` 預設值 | FR-SAV-1、2 |
 | `src/resets.js` | 13 個重置函式中 `tagEvent('reset', {end})` 之後 | 加一行 `dungeonOnReset('<end>')`；此時 `global.race` 還是本輪種族 | FR-EXP-1、FR-REL-1 |
-| `src/functions.js` | `loopTimers()` | 加速判斷由 `atrack.t > 0` 改為 `atrack.t > 0 \|\| cardPoolActive()` | FR-ACC-3 |
+| `src/functions.js` | `loopTimers()` | 加速判斷由 `atrack.t > 0` 改為 `atrack.t > 0 \|\| cardPoolActive(global)`（直接用 `state.js`，見 10.1） | FR-ACC-3 |
 | `src/main.js` | `longLoop()` 中扣 `atrack.t` 的區塊 | 原加速用完後改扣卡池；並呼叫 `dungeonTick(now)` | FR-ACC-3、FR-DGN-5 |
 | `src/index.js` | 主頁籤：`settings` 與隱藏的 `observe` 之間 | 新增地下城頁籤（索引 8）；`loadTab` 加 `case 8` / `'mTabDungeon'` | FR-UI-1、2 |
 | `strings/strings.json`、`strings/strings.zh-TW.json` | 新增 `dungeon_*` 鍵 | 英文與繁中文字 | FR-UI-3 |
 | `src/evolve.less` | 檔尾 | 少量地下城樣式 | FR-UI-4 |
-| `package.json` | `scripts` | 新增 `"test": "node --test test/"` | 測試計畫 |
+| `package.json` | `scripts` | 新增 `"test": "node test/run.mjs"`（見 10.5） | 測試計畫 |
 
 ### 4.1 頁籤位置與 SA 的差異
 
@@ -260,7 +260,17 @@ totalStars = Σ min(5, global.stats.achieve[k].l)
 - 所有操作函式先檢查條件，不符合時回傳 `false`，不丟例外，介面以按鈕停用表示。
 - `dungeonOnReset`、`dungeonTick` 包在 `try/catch`，出錯時只在主控台記錄，不影響重置與主迴圈。
 
-## 9. 待確認
+## 9. 已確認事項
 
-1. 地下城頁籤放在「設定」右邊（4.1），而不是「統計」之前。
-2. 每層回復 20% 生命、每層 30 回合上限等戰鬥細節，原型階段可接受先用這些值。
+1. 地下城頁籤放在「設定」右邊（4.1）。
+2. 戰鬥細節（每層回復 20%、每層 30 回合上限）原型先用這些值。
+
+## 10. 實作紀錄
+
+實作時與上面設計不同或補充的地方：
+
+1. **匯入順序**：遊戲的模組之間有循環引用，`achieve.js` 在載入時就會讀 `races`。地下城的 `import` 一律放在各檔案原有 `import` 的最後面，`functions.js` 只引用純邏輯的 `state.js`（不經過 `hooks.js`），否則載入順序改變會讓遊戲開不起來。之後新增掛載點也要遵守。
+2. **重置訊息**：重置後遊戲會重新整理頁面並清空訊息記錄，所以重置當下只把結果存在 `dungeon.lastGain`，重新載入後的第一個遊戲天才寫入訊息記錄，英雄頁也會顯示上次獲得的內容。
+3. **出征鎖定**：從出發到領取獎勵為止都鎖定職業與遺物（SD 原本只寫出征中），避免結果與快照對不上。
+4. **加速卡生效**：原本沒有加速時使用卡片，會重新啟動遊戲迴圈讓速度立即變成兩倍，做法與原生加速相同。
+5. **測試執行器**：專案把 Node 16 列為相依套件，`npm test` 會用 Node 16 執行，而 Node 16 沒有 `node --test`。改用 `test/harness.mjs` 與 `test/run.mjs` 的小型執行器（同樣的 `test(name, fn)` 寫法），並在 `src/dungeon/package.json` 標記 `"type": "module"`，讓 Node 16 能直接載入地下城模組。

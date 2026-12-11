@@ -2,6 +2,7 @@ import { global, save, seededRandom, webWorker, clearSavedMessages, clearStates 
 import { tagEvent, calcPrestige, updateResetStats } from './functions.js';
 import { races, planetTraits } from './races.js';
 import { unlockAchieve, unlockFeat, checkAchievements, universeAffix, alevel } from './achieve.js';
+import { dungeonOnReset } from './dungeon/hooks.js';
 
 // Mutual Assured Destruction
 export function warhead(){
@@ -14,6 +15,7 @@ export function warhead(){
         tagEvent('reset',{
             'end': 'mad'
         });
+        dungeonOnReset('mad');
 
         let god = global.race.species;
         let old_god = global.race.gods;
@@ -93,6 +95,7 @@ export function bioseed(){
     tagEvent('reset',{
         'end': 'bioseed'
     });
+    dungeonOnReset('bioseed');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -236,6 +239,7 @@ export function cataclysm_end(){
         tagEvent('reset',{
             'end': 'cataclysm'
         });
+        dungeonOnReset('cataclysm');
 
         clearSavedMessages();
 
@@ -326,6 +330,7 @@ export function big_bang(){
     tagEvent('reset',{
         'end': 'blackhole'
     });
+    dungeonOnReset('blackhole');
 
     unlockAchieve(`extinct_${global.race.species}`);
     switch (global.race.universe){
@@ -444,6 +449,7 @@ export function vacuumCollapse(){
         tagEvent('reset',{
             'end': 'vacuum'
         });
+        dungeonOnReset('vacuum');
 
         unlockAchieve(`extinct_${global.race.species}`);
         unlockAchieve(`pw_apocalypse`);
@@ -535,6 +541,7 @@ export function ascend(){
     tagEvent('reset',{
         'end': 'ascend'
     });
+    dungeonOnReset('ascend');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -642,6 +649,7 @@ export function descension(){
     tagEvent('reset',{
         'end': 'descension'
     });
+    dungeonOnReset('descension');
 
     unlockAchieve(`squished`,true);
     unlockAchieve(`extinct_${global.race.species}`);
@@ -751,6 +759,7 @@ export function apotheosis(){
     tagEvent('reset',{
         'end': 'apotheosis'
     });
+    dungeonOnReset('apotheosis');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -847,6 +856,7 @@ export function terraform(planet){
     tagEvent('reset',{
         'end': 'terraform'
     });
+    dungeonOnReset('terraform');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -940,6 +950,7 @@ export function aiApocalypse(){
     tagEvent('reset',{
         'end': 'ai apocalypse'
     });
+    dungeonOnReset('ai apocalypse');
 
     unlockAchieve(`extinct_${global.race.species}`);
     unlockAchieve(`obsolete`);
@@ -1019,6 +1030,7 @@ export function matrix(){
     tagEvent('reset',{
         'end': 'matrix'
     });
+    dungeonOnReset('matrix');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -1104,6 +1116,7 @@ export function retirement(){
     tagEvent('reset',{
         'end': 'retired'
     });
+    dungeonOnReset('retired');
 
     let god = global.race.species;
     let old_god = global.race.gods;
@@ -1189,6 +1202,7 @@ export function gardenOfEden(){
     tagEvent('reset',{
         'end': 'eden'
     });
+    dungeonOnReset('eden');
 
     let god = global.race.species;
     let old_god = global.race.gods;

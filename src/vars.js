@@ -1,3 +1,4 @@
+import { ensureDungeon } from './dungeon/state.js';
 export var save = window.localStorage;
 export var global = {
     seed: 1,
@@ -1808,6 +1809,8 @@ $('html').addClass(global.settings.queuestyle);
 if (!global.settings['at']){
     global.settings['at'] = 0;
 }
+
+ensureDungeon(global);
 
 if (!global.city['morale']){
     global.city['morale'] = {
