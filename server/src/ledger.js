@@ -2,9 +2,10 @@
 // Durable Objects handle one request at a time, so balance checks and writes cannot race.
 import { DurableObject } from 'cloudflare:workers';
 import { config } from '../../src/dungeon/config.js';
-import { simulateRun, runRewards, trainCost, dayKeyTW, weekKeyTW } from '../../src/dungeon/core.js';
+import { trainCost, dayKeyTW, weekKeyTW } from '../../src/dungeon/core.js';
 import { ApiError, json, randomHex, sha256, readJson } from './util.js';
-import { validateSnapshot, validateName } from './validate.js';
+import { validateName } from './validate.js';
+import { roomMethods, ROOM_SCHEMA } from './rooms.js';
 
 const MATS = ['coins', 'train', 'arcane', 'proof'];
 const S = config.server;
@@ -47,8 +48,10 @@ export class Ledger extends DurableObject {
         this.sql = ctx.storage.sql;
         this.rate = new Map();
         ctx.blockConcurrencyWhile(async () => {
-            SCHEMA.split(';').map(q => q.trim()).filter(Boolean).forEach(q => this.sql.exec(q));
+            (SCHEMA + ROOM_SCHEMA).split(';').map(q => q.trim()).filter(Boolean).forEach(q => this.sql.exec(q));
+            this.migrateRuns();
         });
+        ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     }
 
     // ---- helpers ----
@@ -58,7 +61,9 @@ export class Ledger extends DurableObject {
 
     now(request){
         const t = request.headers.get('X-Test-Now');
-        return this.env.TEST_MODE === '1' && t ? Number(t) : Date.now();
+        // A test clock must not arm real alarms, which would fire at the real time.
+        this.testClock = this.env.TEST_MODE === '1' && !!t;
+        return this.testClock ? Number(t) : Date.now();
     }
 
     // Local integration tests may shorten floors (only with TEST_MODE=1).
@@ -102,28 +107,6 @@ export class Ledger extends DurableObject {
             accountId, p.key, p.coins, p.cleared ? 1 : 0, JSON.stringify(p.buys));
     }
 
-    currentRun(accountId){
-        const r = this.row('SELECT * FROM runs WHERE account_id = ? AND claimed_at IS NULL', accountId);
-        if (!r){ return null; }
-        return { ...r, snapshot: JSON.parse(r.snapshot), result: JSON.parse(r.result) };
-    }
-
-    runView(accountId, now){
-        const r = this.currentRun(accountId);
-        if (!r){ return null; }
-        const total = r.result.floors.length;
-        const floorMs = this.floorMs();
-        const revealed = Math.min(total, Math.max(0, Math.floor((now - r.start) / floorMs)));
-        const done = revealed >= total;
-        const today = this.period(accountId, dayKeyTW(now));
-        return {
-            id: r.id, diff: r.diff, cls: r.snapshot.cls, start: r.start, floorMs,
-            total, revealed, floors: r.result.floors.slice(0, revealed), done,
-            cleared: done ? r.result.cleared : null,
-            rewards: done ? runRewards(r.result, r.diff, { dailyCoins: today.coins, clearedToday: today.cleared }) : null
-        };
-    }
-
     shopView(accountId, now){
         const today = this.period(accountId, dayKeyTW(now));
         const week = this.period(accountId, weekKeyTW(now));
@@ -138,6 +121,7 @@ export class Ledger extends DurableObject {
 
     me(accountId, now){
         const a = this.row('SELECT id, name FROM accounts WHERE id = ?', accountId);
+        const room = this.activeRoom(accountId);
         return {
             account: a,
             wallet: this.wallet(accountId),
@@ -145,7 +129,9 @@ export class Ledger extends DurableObject {
             week: this.period(accountId, weekKeyTW(now)),
             shop: this.shopView(accountId, now),
             items: this.rows('SELECT id, kind, created_at AS t FROM items WHERE account_id = ? AND claimed_at IS NULL ORDER BY created_at', accountId),
-            run: this.runView(accountId, now),
+            room: room ? this.roomView(room, accountId, now) : null,
+            results: this.results(accountId),
+            run: this.legacyRun(room, accountId, now),
             serverTime: now
         };
     }
@@ -176,16 +162,35 @@ export class Ledger extends DurableObject {
         if (typeof reqId !== 'string' || reqId.length < 8 || reqId.length > 64){ throw new ApiError(400, 'req_id_invalid'); }
         const prev = this.row('SELECT status, response FROM requests WHERE scope = ? AND req_id = ?', scope, reqId);
         if (prev){ return json(JSON.parse(prev.response), prev.status); }
-        let status = 200, body;
+        let status = 200, body, touched = [];
         this.ctx.storage.transactionSync(() => {
             const out = fn();
             status = out.status || 200;
             body = out.body;
+            touched = out.touched || [];
             this.sql.exec('INSERT INTO requests (scope, req_id, status, response, t) VALUES (?, ?, ?, ?, ?)',
                 scope, reqId, status, JSON.stringify(body), now);
         });
         this.sql.exec('DELETE FROM requests WHERE t < ?', now - 7 * 86400000);
+        this.afterChange(touched, now);
         return json(body, status);
+    }
+
+    // Pushes fresh state to the other members of a changed room and moves the alarm.
+    afterChange(touched, now){
+        this.push(touched, now);
+        this.scheduleAlarm(now).catch(e => console.error('alarm', e));
+    }
+
+    async alarm(){
+        const now = Date.now();
+        this.push(this.tick(now), now);
+    }
+
+    webSocketMessage(){ /* clients only ping, answered by the auto response */ }
+
+    webSocketClose(ws, code){
+        try { ws.close(code, 'bye'); } catch (e) { /* already closed */ }
     }
 
     // ---- routing ----
@@ -216,6 +221,12 @@ export class Ledger extends DurableObject {
             return this.createAccount(request, now);
         }
 
+        this.push(this.tick(now), now);
+        if (method === 'GET' && path === '/v1/live'){
+            if (request.headers.get('Upgrade') !== 'websocket'){ throw new ApiError(426, 'upgrade_required'); }
+            return this.acceptLive(url, now);
+        }
+
         const id = await this.authenticate(request);
         this.rateLimit(id, now);
 
@@ -226,12 +237,27 @@ export class Ledger extends DurableObject {
             this.sql.exec('UPDATE accounts SET name = ? WHERE id = ?', name, id);
             return json(this.me(id, now));
         }
-        if (method === 'POST' && path === '/v1/runs'){ return this.idempotent(id, body.reqId, now, () => this.startRun(id, body, now)); }
-        if (method === 'POST' && path === '/v1/runs/claim'){ return this.idempotent(id, body.reqId, now, () => this.claimRun(id, now)); }
+        if (method === 'POST' && path === '/v1/runs'){ return this.idempotent(id, body.reqId, now, () => this.soloRun(id, body, now)); }
+        if (method === 'POST' && path === '/v1/runs/claim'){ return this.idempotent(id, body.reqId, now, () => this.legacyClaim(id, now)); }
+        if (method === 'POST' && path === '/v1/rooms'){ return this.idempotent(id, body.reqId, now, () => this.createRoom(id, body, now)); }
+        if (method === 'POST' && path === '/v1/rooms/join'){ return this.idempotent(id, body.reqId, now, () => this.joinRoom(id, body, now)); }
+        if (method === 'PUT' && path === '/v1/rooms/snapshot'){ return this.change(() => this.updateSnapshot(id, body, now), now); }
+        if (method === 'POST' && path === '/v1/rooms/leave'){ return this.change(() => this.leaveRoom(id, now), now); }
+        if (method === 'POST' && path === '/v1/rooms/start'){ return this.change(() => this.startRoom(id, now), now); }
+        if (method === 'POST' && path === '/v1/results/seen'){ return this.change(() => this.seeResults(id, body, now), now); }
+        if (method === 'POST' && path === '/v1/live/ticket'){ return json(this.ticket(id, now)); }
         if (method === 'POST' && path === '/v1/spend'){ return this.idempotent(id, body.reqId, now, () => this.spend(id, body, now)); }
         if (method === 'POST' && path === '/v1/shop/buy'){ return this.idempotent(id, body.reqId, now, () => this.buy(id, body, now)); }
         if (method === 'POST' && path === '/v1/items/claim'){ return this.idempotent(id, body.reqId, now, () => this.claimItems(id, body, now)); }
         throw new ApiError(404, 'not_found');
+    }
+
+    // A non-idempotent change (safe to repeat): runs in a transaction, then pushes.
+    change(fn, now){
+        let out;
+        this.ctx.storage.transactionSync(() => { out = fn(); });
+        this.afterChange(out.touched || [], now);
+        return json(out.body, out.status || 200);
     }
 
     // ---- accounts ----
@@ -266,33 +292,6 @@ export class Ledger extends DurableObject {
             }
             return { status: 201, body: { account: { id, secret }, me: this.me(id, now) } };
         });
-    }
-
-    // ---- runs ----
-
-    startRun(id, body, now){
-        if (config.dungeon.difficulty[body.diff] === undefined){ throw new ApiError(400, 'diff_invalid'); }
-        const snapshot = validateSnapshot(body.snapshot);
-        if (this.currentRun(id)){ throw new ApiError(409, 'run_active'); }
-        const seed = parseInt(randomHex(4), 16);
-        const result = simulateRun(snapshot, body.diff, seed);
-        this.sql.exec('INSERT INTO runs (id, account_id, diff, start, seed, snapshot, result) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            'r_' + randomHex(8), id, body.diff, now, seed, JSON.stringify(snapshot), JSON.stringify(result));
-        return { body: this.me(id, now) };
-    }
-
-    claimRun(id, now){
-        const view = this.runView(id, now);
-        if (!view){ throw new ApiError(409, 'no_run'); }
-        if (!view.done){ throw new ApiError(409, 'run_not_done'); }
-        const rw = view.rewards;
-        const today = this.period(id, dayKeyTW(now));
-        today.coins += rw.coins;
-        if (rw.firstClear){ today.cleared = true; }
-        this.savePeriod(id, today);
-        this.move(id, { coins: rw.coins, train: rw.train, arcane: rw.arcane, proof: rw.proof }, 'run', view.id, now);
-        this.sql.exec('UPDATE runs SET rewards = ?, claimed_at = ? WHERE id = ?', JSON.stringify(rw), now, view.id);
-        return { body: { ...this.me(id, now), claimed: { id: view.id, diff: view.diff, cls: view.cls, start: view.start, floors: view.floors, cleared: view.cleared, rewards: rw } } };
     }
 
     // ---- spending materials on classes ----
@@ -366,6 +365,16 @@ export class Ledger extends DurableObject {
         if (method === 'GET' && path === '/admin/accounts'){
             return json(this.rows('SELECT a.id, a.name, a.disabled, a.created_at, w.coins, w.train, w.arcane, w.proof FROM accounts a JOIN wallets w ON w.account_id = a.id ORDER BY a.created_at'));
         }
+        if (method === 'GET' && path === '/admin/rooms'){
+            return json(this.adminRooms(new URL(request.url).searchParams.get('state')));
+        }
+        const dm = /^\/admin\/rooms\/(r_[0-9a-f]+)\/disband$/.exec(path);
+        if (method === 'POST' && dm){
+            let touched;
+            this.ctx.storage.transactionSync(() => { touched = this.adminDisband(dm[1]); });
+            this.afterChange(touched, now);
+            return json({ ok: true });
+        }
         if (method === 'PUT' && path === '/admin/settings'){
             ['max_accounts', 'signups_per_ip_day'].forEach(key => {
                 if (body[key] === undefined){ return; }
@@ -413,3 +422,5 @@ export class Ledger extends DurableObject {
         return json(this.me(to, now));
     }
 }
+
+Object.assign(Ledger.prototype, roomMethods);

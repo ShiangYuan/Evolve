@@ -105,6 +105,19 @@ export const config = {
         card_large: { price: 550, card: 'large', weekly: 2 },
         train_pack: { price: 120, mats: { train: 10 } }
     },
+    // Phase 3 rooms.
+    party: {
+        maxMembers: 4,
+        musterMs: 30 * 60 * 1000,
+        earlyStartMin: 2,
+        hpPerMember: 1,
+        bonusPerMember: 0.10,
+        codeChars: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
+        codeLength: 6,
+        joinFailsPerMinute: 10,
+        keepDays: 7,
+        ticketMs: 60000
+    },
     cards: { small: 360, mid: 1440, large: 4320 },
     cardPoolMax: 103680,
 

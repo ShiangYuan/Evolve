@@ -154,16 +154,22 @@ describe('runs', () => {
         expect(r.status).toBe(200);
         expect(r.body.run.revealed).toBe(0);
         expect(r.body.run.floors).toEqual([]);
-        expect((await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'normal', snapshot: strong } })).body.error).toBe('run_active');
+        const dup = await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'normal', snapshot: strong } });
+        expect(dup.body.error).toBe('run_active');
         r = await call('GET', '/v1/me', { auth, now: T0 + 2 * MIN + 10000 });
         expect(r.body.run.revealed).toBe(1);
         expect(r.body.run.floors).toHaveLength(1);
         expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 3 * MIN })).body.error).toBe('run_not_done');
-        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 20 * MIN });
-        expect(r.status).toBe(200);
+        // Phase 3: the run pays out by itself when the last floor is revealed; "claim" only marks it seen.
+        r = await call('GET', '/v1/me', { auth, now: T0 + 20 * MIN });
         expect(r.body.run).toBeNull();
         expect(r.body.wallet.coins).toBe(5 * 10 + 50 + 100);
+        expect(r.body.results).toHaveLength(1);
+        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 20 * MIN });
+        expect(r.status).toBe(200);
+        expect(r.body.wallet.coins).toBe(5 * 10 + 50 + 100);
         expect(r.body.claimed.cleared).toBe(true);
+        expect(r.body.results).toHaveLength(0);
         expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 21 * MIN })).status).toBe(409);
     });
 
@@ -173,8 +179,11 @@ describe('runs', () => {
         await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'hard', snapshot: snap } });
         const stub = env.LEDGER.get(env.LEDGER.idFromName('ledger'));
         await runInDurableObject(stub, (inst) => {
-            const row = inst.sql.exec('SELECT seed, result FROM runs WHERE account_id = ?', auth.id).toArray()[0];
-            expect(JSON.parse(row.result)).toEqual(simulateRun(snap, 'hard', row.seed));
+            const row = inst.sql.exec('SELECT r.seed, r.result FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.account_id = ?', auth.id).toArray()[0];
+            const solo = simulateRun(snap, 'hard', row.seed);
+            const got = JSON.parse(row.result);
+            expect(got.cleared).toBe(solo.cleared);
+            expect(got.floors.map(f => [f.win, f.rounds, f.heroes[0].dealt, f.heroes[0].taken])).toEqual(solo.floors.map(f => [f.win, f.rounds, f.dealt, f.taken]));
         });
     });
 
@@ -192,7 +201,7 @@ describe('runs', () => {
     it('SV-DAY-1 daily coin cap', async () => {
         const { auth } = await newAccount();
         // Seven hell clears in one Taiwan day: 5*40 + 200 + 100 first clear = 500 on the first one, then capped.
-        const hero = { cls: 'warrior', stats: { str: 5000, con: 5000, int: 5, agi: 3000, def: 3000, eva: 100 }, skills: [] };
+        const hero = { cls: 'warrior', stats: { str: 800, con: 800, int: 5, agi: 800, def: 800, eva: 100 }, skills: [] };
         let t = T0;
         let total = 0;
         for (let i = 0; i < 3; i++){

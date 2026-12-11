@@ -1,7 +1,10 @@
 import { config, STATS } from '../../src/dungeon/config.js';
+import { statCaps } from '../../src/dungeon/core.js';
+
+const CAPS = statCaps();
 import { ApiError } from './util.js';
 
-// Simple sanity checks on the hero snapshot (SD section 10). Full stat caps come in phase 3.
+// Sanity checks on the hero snapshot: class, skills and per-stat caps (phase 3 SD section 7).
 export function validateSnapshot(s){
     if (!s || typeof s !== 'object'){ throw new ApiError(400, 'snapshot_invalid'); }
     const cls = config.classes[s.cls];
@@ -11,10 +14,15 @@ export function validateSnapshot(s){
     const stats = {};
     for (const k of STATS){
         const v = s.stats && s.stats[k];
-        if (!Number.isInteger(v) || v < 0 || v > config.server.snapshotStatMax){ throw new ApiError(400, 'snapshot_invalid'); }
+        if (!Number.isInteger(v) || v < 0 || v > CAPS[k]){ throw new ApiError(400, 'snapshot_invalid'); }
         stats[k] = v;
     }
-    return { cls: s.cls, stats, skills: [...new Set(skills)] };
+    const out = { cls: s.cls, stats, skills: [...new Set(skills)] };
+    if (s.lv !== undefined){
+        if (!Number.isInteger(s.lv) || s.lv < 1 || s.lv > config.classMaxLevel){ throw new ApiError(400, 'snapshot_invalid'); }
+        out.lv = s.lv;
+    }
+    return out;
 }
 
 export function validateName(name){

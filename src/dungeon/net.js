@@ -8,7 +8,8 @@ export const session = {
     busy: false,       // a player action is in flight
     error: null,       // last error code shown in the UI
     lastSync: 0,
-    failedAt: 0
+    failedAt: 0,
+    announced: {}     // result ids already announced in the message log
 };
 
 export function serverUrl(){

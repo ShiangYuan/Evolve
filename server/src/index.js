@@ -30,6 +30,7 @@ export default {
         headers.set('X-Client-IP', request.headers.get('CF-Connecting-IP') || '127.0.0.1');
         const stub = env.LEDGER.get(env.LEDGER.idFromName('ledger'));
         const res = await stub.fetch(new Request(request, { headers }));
+        if (res.webSocket){ return res; }
         const out = new Response(res.body, res);
         Object.entries(cors).forEach(([k, v]) => out.headers.set(k, v));
         return out;

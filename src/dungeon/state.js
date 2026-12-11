@@ -459,7 +459,7 @@ export function canPromoteOnline(g, adv, wallet){
 // The snapshot sent to the server: only what the simulation needs.
 export function runSnapshot(g){
     const s = heroSnapshot(g);
-    return { cls: s.cls, stats: s.stats, skills: s.skills };
+    return { cls: s.cls, stats: s.stats, skills: s.skills, lv: s.lv };
 }
 
 // Marks the hero as away while the server run is open (keeps the phase 1 lock).
@@ -467,10 +467,37 @@ export function markServerRun(g, run){
     g.dungeon.run = run ? { server: true, id: run.id, diff: run.diff, start: run.start, snapshot: { cls: run.cls } } : null;
 }
 
+// Phase 3: the hero is locked only while a room is running; gathering leaves classes and relics free (SD 10).
+export function applyRoomLock(g, room){
+    if (room && room.state === 'running'){
+        const mine = room.members.find(m => m.me) || room.members[0];
+        markServerRun(g, { id: room.id, diff: room.diff, start: room.start, cls: mine.cls });
+    }
+    else if (g.dungeon.run && g.dungeon.run.server){
+        markServerRun(g, null);
+    }
+}
+
 export function pushHistory(g, claimed){
     const d = g.dungeon;
-    d.history.unshift({ t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards });
+    if (claimed.id && d.history.some(h => h.id === claimed.id)){ return; }
+    d.history.unshift({ id: claimed.id, t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards, party: claimed.party || null });
     if (d.history.length > config.dungeon.historyMax){ d.history.length = config.dungeon.historyMax; }
+}
+
+// A settled room from /v1/me `results`, in the history format (own hero's numbers, teammates listed).
+export function resultHistory(r){
+    const mine = r.members.find(m => m.slot === r.slot) || r.members[0];
+    return {
+        id: r.id, start: r.start, diff: r.diff, cls: mine.cls, cleared: r.cleared, rewards: r.rewards,
+        floors: r.floors.map(f => ({ floor: f.floor, win: f.win, rounds: f.rounds, dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken })),
+        party: r.members.length > 1 ? r.members.map(m => ({ name: m.name, cls: m.cls })) : null
+    };
+}
+
+// Room codes: upper case, no spaces or dashes (SD 11.3).
+export function normalizeCode(code){
+    return String(code || '').toUpperCase().replace(/[\s-]/g, '');
 }
 
 // Card names: under one hour show minutes (phase 1 showed "0 hours" for the small card).

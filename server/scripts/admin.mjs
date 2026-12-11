@@ -9,6 +9,8 @@
 //   settings [max_accounts=N] [signups_per_ip_day=N]
 //   transfer <from> <to>                     move wallet and pending items (lost save), disables <from>
 //   disable <id> | enable <id>
+//   rooms [state]                            list rooms (gathering | running | done | disbanded)
+//   disband <roomId>                         force-disband a room (a running room pays nothing)
 const SERVER = (process.env.DUNGEON_SERVER || 'http://127.0.0.1:8787').replace(/\/$/, '');
 const KEY = process.env.ADMIN_KEY;
 if (!KEY){ console.error('Set ADMIN_KEY.'); process.exit(2); }
@@ -39,9 +41,11 @@ switch (cmd){
     case 'grant': out = await call('POST', `/admin/accounts/${args[0]}/grant`, kv(args.slice(1))); break;
     case 'settings': out = await call('PUT', '/admin/settings', kv(args)); break;
     case 'transfer': out = await call('POST', `/admin/accounts/${args[0]}/transfer`, { to: args[1] }); break;
+    case 'rooms': out = await call('GET', '/admin/rooms' + (args[0] ? `?state=${args[0]}` : '')); break;
+    case 'disband': out = await call('POST', `/admin/rooms/${args[0]}/disband`, {}); break;
     case 'disable': case 'enable': out = await call('POST', `/admin/accounts/${args[0]}/${cmd}`, {}); break;
     default:
-        console.error('Commands: accounts | tx <id> | grant <id> k=v... | settings k=v... | transfer <from> <to> | disable <id> | enable <id>');
+        console.error('Commands: accounts | tx <id> | grant <id> k=v... | settings k=v... | transfer <from> <to> | disable <id> | enable <id> | rooms [state] | disband <roomId>');
         process.exit(2);
 }
 console.log(Array.isArray(out) && out.length && typeof out[0] === 'object' ? (console.table(out), '') : JSON.stringify(out, null, 2));
