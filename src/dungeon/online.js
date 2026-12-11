@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { session, api, newReqId } from './net.js';
 import * as state from './state.js';
 import { refreshDungeonUI } from './ui.js';
+import * as live from './live.js';
 
 function saveNow(){
     try {
@@ -21,25 +22,28 @@ function account(){
     return global.dungeon.account;
 }
 
-// Applies a fresh /v1/me: reconciles the run lock and writes floor messages for newly revealed floors.
-function applyMe(me){
+// Applies a fresh /v1/me: reconciles the run lock, writes floor messages for newly revealed floors and
+// announces settled results once (phase 3: rooms pay out by themselves).
+export function applyMe(me){
     const prev = session.me;
     session.me = me;
     session.lastSync = Date.now();
-    const run = me.run;
-    if (run){
-        state.markServerRun(global, run);
-        const before = prev && prev.run && prev.run.id === run.id ? prev.run.revealed : (prev ? 0 : run.revealed);
-        run.floors.slice(before).forEach(function(f){
+    const room = me.room;
+    state.applyRoomLock(global, room);
+    if (room && room.state === 'running'){
+        const prevRoom = prev && prev.room && prev.room.id === room.id ? prev.room : null;
+        const before = prevRoom ? prevRoom.revealed : (prev ? 0 : room.revealed);
+        room.floors.slice(before).forEach(function(f){
             messageQueue(loc(f.win ? 'dungeon_msg_floor_win' : 'dungeon_msg_floor_lose', [f.floor]), f.win ? 'success' : 'danger', false, ['events']);
         });
-        if (run.done && !(prev && prev.run && prev.run.id === run.id && prev.run.done)){
-            messageQueue(loc('dungeon_msg_run_done'), 'info', false, ['events']);
+    }
+    (me.results || []).forEach(function(r){
+        if (session.announced[r.id]){ return; }
+        session.announced[r.id] = true;
+        if (prev){
+            messageQueue(loc('dungeon_msg_settled', [r.rewards.coins, r.rewards.train, r.rewards.arcane, r.rewards.proof]), 'info', false, ['events']);
         }
-    }
-    else if (global.dungeon.run && global.dungeon.run.server){
-        state.markServerRun(global, null);
-    }
+    });
 }
 
 async function action(fn){
@@ -101,10 +105,12 @@ export function autoSync(now, tabOpen){
         action(() => createAccount(false));
         return;
     }
-    const run = session.me && session.me.run;
-    const floorDue = run && !run.done && now >= run.start + (run.revealed + 1) * run.floorMs;
+    const run = session.me && session.me.room;
+    const floorDue = run && run.state === 'running' && now >= run.start + (run.revealed + 1) * run.floorMs + 1000;
+    const musterDue = run && run.state === 'gathering' && now >= run.musterEnd + 1000;
+    live.ensure(tabOpen);
     const stale = now - session.lastSync >= config.server.syncMs;
-    if (!session.me || floorDue || (tabOpen && stale) || (d.run && d.run.server && stale)){
+    if (!session.me || ((floorDue || musterDue) && !live.connected()) || (tabOpen && stale) || (d.run && d.run.server && stale)){
         syncNow();
     }
 }
@@ -142,15 +148,59 @@ export function startRunOnline(diff){
     });
 }
 
-export function claimRunOnline(){
+// "OK" on a settled result: write it to the local history, then mark it seen on the server.
+export function seeResultsOnline(ids){
     return action(async () => {
-        const r = await api('POST', '/v1/runs/claim', { account: account(), body: { reqId: session.claimReq || (session.claimReq = newReqId()) } });
+        const results = (session.me && session.me.results || []).filter(r => ids.includes(r.id));
+        results.forEach(r => state.pushHistory(global, state.resultHistory(r)));
+        saveNow();
+        const r = await api('POST', '/v1/results/seen', { account: account(), body: { ids } });
         if (!r.ok){ return fail(r); }
-        session.claimReq = null;
-        if (r.body.claimed){ state.pushHistory(global, r.body.claimed); }
         applyMe(r.body);
         return true;
     });
+}
+
+// ---- rooms (phase 3) ----
+
+export function createRoomOnline(diff){
+    return action(async () => {
+        if (state.runActive(global)){ return false; }
+        const r = await api('POST', '/v1/rooms', { account: account(), body: { reqId: newReqId(), diff, snapshot: state.runSnapshot(global) } });
+        if (!r.ok){ return fail(r); }
+        applyMe(r.body);
+        return true;
+    });
+}
+
+export function joinRoomOnline(code){
+    return action(async () => {
+        const c = state.normalizeCode(code);
+        if (!c){ return false; }
+        const r = await api('POST', '/v1/rooms/join', { account: account(), body: { reqId: newReqId(), code: c, snapshot: state.runSnapshot(global) } });
+        if (!r.ok){ return fail(r); }
+        applyMe(r.body);
+        return true;
+    });
+}
+
+function roomCall(method, path, body){
+    return action(async () => {
+        const r = await api(method, path, { account: account(), body: body || {} });
+        if (!r.ok){ return fail(r); }
+        applyMe(r.body);
+        return true;
+    });
+}
+
+export function leaveRoomOnline(){ return roomCall('POST', '/v1/rooms/leave'); }
+export function startRoomOnline(){ return roomCall('POST', '/v1/rooms/start'); }
+
+// After a class switch, relic change or class training while gathering, send the new snapshot (FR-ROOM-7).
+export function updateSnapshotOnline(){
+    const room = session.me && session.me.room;
+    if (!room || room.state !== 'gathering'){ return Promise.resolve(false); }
+    return roomCall('PUT', '/v1/rooms/snapshot', { snapshot: state.runSnapshot(global) });
 }
 
 // kind: train | skill | promote. The local level changes only after the server took the materials.

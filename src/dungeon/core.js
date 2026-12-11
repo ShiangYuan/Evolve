@@ -192,10 +192,158 @@ export function simulateRun(snapshot, diff, seed, cfg = config){
     return { floors, cleared: floors.length === cfg.dungeon.floors && floors[floors.length - 1].win };
 }
 
+// ---- Party combat (phase 3) ----
+
+function partyHeroTurn(rng, hero, team, mon, round, out){
+    let mult = { mult: 1, hits: 1 };
+    hero.atkMult = 1;
+    hero.skills.forEach(function(s){
+        if (s.every && round % s.every === 0){ mult = { mult: s.mult || 1, hits: s.hits || 1 }; }
+        if (s.first && round <= s.first){ mult = { mult: 2, hits: 1 }; }
+        if (s.atkMult && s.hpBelow && hero.hp < hero.maxHp * s.hpBelow){ hero.atkMult = s.atkMult; }
+        if ((s.heal || s.shield) && s.hpBelow && !(s.once && s.used)){
+            // Heal and protect look after the living ally with the lowest health ratio (SD section 6).
+            const target = lowestHp(team);
+            if (target && target.hp < target.maxHp * s.hpBelow){
+                if (s.heal){
+                    const before = target.hp;
+                    target.hp = Math.min(target.maxHp, target.hp + Math.round(target.maxHp * s.heal));
+                    out.healed += target.hp - before;
+                }
+                else {
+                    target.shield = Math.round(target.maxHp * s.shield);
+                    out.shielded += target.shield;
+                }
+                s.used = true;
+            }
+        }
+        if (s.regen){
+            team.forEach(function(u){
+                if (u.hp <= 0){ return; }
+                const before = u.hp;
+                u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * s.regen));
+                out.healed += u.hp - before;
+            });
+        }
+    });
+    return attack(rng, hero, mon, mult, round);
+}
+
+function lowestHp(team){
+    let best = null;
+    team.forEach(function(u){
+        if (u.hp > 0 && (!best || u.hp / u.maxHp < best.hp / best.maxHp)){ best = u; }
+    });
+    return best;
+}
+
+// The monster hits a living taunter first (the healthiest one), otherwise a random living hero.
+function monsterTarget(rng, team){
+    const alive = team.filter(u => u.hp > 0);
+    const taunters = alive.filter(u => u.taunt);
+    if (taunters.length){
+        return taunters.reduce((a, b) => (b.hp / b.maxHp > a.hp / a.maxHp ? b : a));
+    }
+    return alive.length === 1 ? alive[0] : alive[Math.floor(rng() * alive.length)];
+}
+
+function partyFloors(soloResult){
+    return {
+        cleared: soloResult.cleared,
+        floors: soloResult.floors.map(f => ({
+            floor: f.floor, win: f.win, rounds: f.rounds, boss: f.boss,
+            heroes: [{ dealt: f.dealt, taken: f.taken, hpLeft: f.hpLeft, down: f.hpLeft <= 0, healed: 0, shielded: 0 }]
+        }))
+    };
+}
+
+// snapshots: [{ cls, stats, skills }] in join order. One hero runs the phase 1 simulation unchanged (FR-PARTY-7).
+export function simulateParty(snapshots, diff, seed, cfg = config){
+    if (snapshots.length === 1){
+        return partyFloors(simulateRun(snapshots[0], diff, seed, cfg));
+    }
+    const rng = makeRng(seed);
+    const team = snapshots.map(function(snap, slot){
+        const u = deriveUnit(snap.stats, cfg.classes[snap.cls].dmg, snap.skills, cfg);
+        u.slot = slot;
+        u.skills.forEach(function(s){
+            if (s.dmgTaken){ u.dmgTaken = (u.dmgTaken || 1) * s.dmgTaken; }
+            if (s.evaMult){ u.evaMult = s.evaMult; }
+            if (s.id === 'taunt'){ u.taunt = true; }
+        });
+        return u;
+    });
+    const floors = [];
+    for (let f = 1; f <= cfg.dungeon.floors; f++){
+        if (f > 1){
+            team.forEach(function(u){
+                u.hp = Math.max(0, u.hp) + Math.round(u.maxHp * cfg.dungeon.floorHeal);
+                u.hp = Math.min(u.maxHp, u.hp);
+            });
+        }
+        team.forEach(u => { u.shield = 0; u.skills.forEach(s => { s.used = false; }); });
+        const mon = monsterFor(f, diff, cfg);
+        mon.maxHp = Math.round(mon.maxHp * (1 + cfg.party.hpPerMember * (team.length - 1)));
+        mon.hp = mon.maxHp;
+        const outs = team.map(() => ({ dealt: 0, taken: 0, hpLeft: 0, down: false, healed: 0, shielded: 0 }));
+        // Acting order: agility high to low; heroes before the monster on ties, then join order.
+        const order = team.map(u => ({ hero: u })).concat([{ hero: null }]);
+        order.sort(function(a, b){
+            const aa = a.hero ? a.hero.agi : mon.agi, ba = b.hero ? b.hero.agi : mon.agi;
+            if (aa !== ba){ return ba - aa; }
+            if (!a.hero !== !b.hero){ return a.hero ? -1 : 1; }
+            return a.hero ? a.hero.slot - b.hero.slot : 0;
+        });
+        let round = 0;
+        const alive = () => team.some(u => u.hp > 0);
+        while (round < cfg.dungeon.maxRounds && alive() && mon.hp > 0){
+            round++;
+            for (const o of order){
+                if (mon.hp <= 0 || !alive()){ break; }
+                if (o.hero){
+                    if (o.hero.hp <= 0){ continue; }
+                    outs[o.hero.slot].dealt += partyHeroTurn(rng, o.hero, team, mon, round, outs[o.hero.slot]);
+                }
+                else {
+                    const t = monsterTarget(rng, team);
+                    outs[t.slot].taken += attack(rng, mon, t, {}, round);
+                }
+            }
+        }
+        team.forEach(function(u){
+            outs[u.slot].hpLeft = Math.max(0, u.hp);
+            outs[u.slot].down = u.hp <= 0;
+        });
+        const win = mon.hp <= 0 && alive();
+        floors.push({ floor: f, win, rounds: round, boss: f === cfg.dungeon.floors, heroes: outs });
+        if (!win){ break; }
+    }
+    return { floors, cleared: floors.length === cfg.dungeon.floors && floors[floors.length - 1].win };
+}
+
+export function partyBonus(members, cfg = config){
+    return 1 + cfg.party.bonusPerMember * (members - 1);
+}
+
+// Upper bound for each snapshot stat (SD section 7): best class at max level, every relic slot full of
+// top-rarity affixes on the same stat, and the full achievement bonus.
+export function statCaps(cfg = config){
+    const top = cfg.rarity[Math.max(...Object.keys(cfg.rarity).map(Number))];
+    const relic = cfg.relicSlots.max * top.affixes * top.range[1];
+    const out = {};
+    STATS.forEach(function(s){
+        let best = 0;
+        Object.keys(cfg.classes).forEach(function(c){ best = Math.max(best, classStats(c, cfg.classMaxLevel, cfg)[s]); });
+        out[s] = Math.floor((best + relic) * (1 + cfg.achievement.cap));
+    });
+    return out;
+}
+
 // ---- Rewards ----
 
 // Returns the rewards for floors that were won. `dailyCoins` is what was already earned today.
-export function runRewards(result, diff, { dailyCoins = 0, clearedToday = false } = {}, cfg = config){
+// `bonus` multiplies coins and materials for party size before the daily coin cap (phase 3).
+export function runRewards(result, diff, { dailyCoins = 0, clearedToday = false, bonus = 1 } = {}, cfg = config){
     const m = cfg.dungeon.difficulty[diff];
     const r = cfg.rewards;
     const out = { coins: 0, train: 0, arcane: 0, proof: 0, firstClear: false };
@@ -212,6 +360,10 @@ export function runRewards(result, diff, { dailyCoins = 0, clearedToday = false 
     if (result.cleared && !clearedToday){
         out.coins += r.firstClear;
         out.firstClear = true;
+    }
+    if (bonus !== 1){
+        const pct = Math.round(bonus * 100);
+        ['coins', 'train', 'arcane', 'proof'].forEach(k => { out[k] = Math.floor(out[k] * pct / 100); });
     }
     out.coins = Math.max(0, Math.min(out.coins, r.dailyCap - dailyCoins));
     return out;

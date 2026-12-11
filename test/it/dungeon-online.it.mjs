@@ -55,7 +55,7 @@ async function adminApi(method, p, body){
     assert.ok(r.ok, `${method} ${p} -> ${r.status}`);
     return r.json();
 }
-await adminApi('PUT', '/admin/settings', { max_accounts: 1000, signups_per_ip_day: 1000 });
+await adminApi('PUT', '/admin/settings', { max_accounts: 5000, signups_per_ip_day: 5000 });
 
 const browser = await chromium.launch();
 const errors = [];
@@ -219,13 +219,14 @@ await step('IT-ON-2 editing coins in the save does not change the wallet', async
 
 await step('IT-ON-3 a run is resolved on the server and pays into the wallet', async () => {
     await openDungeon(page, 3);
-    await page.click('#mTabDungeon #dungeonRun .button');
+    await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart');
     await page.waitForSelector('#mTabDungeon #dungeonRun progress', { timeout: 10000 });
     let s = await waitSave(page, x => x.dungeon.run && x.dungeon.run.server);
     // TEST_FLOOR_MS shortens floors; the tab syncs when a floor is due.
-    await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonBox > div > div .button', { timeout: 90000 });
+    // Phase 3: the run pays out by itself; the result waits for "Got it".
+    await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonResult', { timeout: 90000 });
     await page.screenshot({ path: path.join(OUT, 'run-done-en.png') });
-    await page.click('#mTabDungeon #dungeonRun .dungeonBox > div > div .button');
+    await page.click('#mTabDungeon #dungeonRun .dungeonSeen');
     s = await waitSave(page, x => x.dungeon.history.length === 1 && !x.dungeon.run, 15000);
     const list = await adminApi('GET', '/admin/accounts');
     const a = list.find(x => x.id === account.id);
