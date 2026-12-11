@@ -2,7 +2,7 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 版本 | v0.1 |
+| 版本 | v0.2 |
 | 狀態 | 待確認 |
 | 依據 | `sa.md` v0.2、`../phase-1/sd.md` |
 
@@ -22,7 +22,7 @@ flowchart LR
         Game["遊戲主線 global"]
         DUI["地下城頁籤 ui.js"]
         Net["net.js 連線層"]
-        LS[("localStorage：存檔 + 權杖")]
+        LS[("localStorage：存檔（含帳號密鑰）")]
     end
     subgraph CF["Cloudflare（免費方案）"]
         W["Worker：路由、驗證、CORS"]
@@ -47,7 +47,7 @@ server/
     index.js            # Worker 進入點
     ledger.js           # Durable Object：資料表、交易
     routes.js           # API 處理函式
-    auth.js             # 權杖、復原碼、雜湊
+    auth.js             # 帳號密鑰、雜湊
     validate.js         # 請求與英雄快照檢查
     time.js             # 台灣時間的日、週
   scripts/
@@ -66,8 +66,7 @@ src/dungeon/
 CREATE TABLE accounts (
   id TEXT PRIMARY KEY,              -- 隨機 ID
   name TEXT NOT NULL,
-  token_hash TEXT NOT NULL,         -- SHA-256(權杖)
-  recovery_hash TEXT NOT NULL,      -- SHA-256(復原碼)
+  secret_hash TEXT NOT NULL,        -- SHA-256(帳號密鑰)
   disabled INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -117,14 +116,13 @@ CREATE TABLE requests (              -- 重送防護，保留 7 天
 
 ## 5. API
 
-所有回應都是 JSON。玩家請求帶 `Authorization: Bearer <權杖>`；會改錢包的請求帶 `reqId`（前端產生的 UUID）。
+所有回應都是 JSON。玩家請求帶 `Authorization: Bearer <帳號ID>.<密鑰>`（取自存檔的 `global.dungeon.account`）；會改錢包的請求帶 `reqId`（前端產生的 UUID）。
 
 ### 5.1 玩家
 
 | 方法與路徑 | 內容 | 回應 |
 | --- | --- | --- |
-| `POST /v1/accounts` | `{invite, name, migrate:{coins,train,arcane,proof}}` | `{token, recovery, me}`；邀請碼失效 |
-| `POST /v1/recover` | `{recovery}` | `{token, me}`；舊權杖失效 |
+| `POST /v1/accounts` | `{invite, name, migrate:{coins,train,arcane,proof}}` | `{account:{id, secret}, me}`；邀請碼失效 |
 | `GET /v1/me` | — | `me`（見下） |
 | `PATCH /v1/me` | `{name}` | `me` |
 | `POST /v1/runs` | `{reqId, diff, snapshot}` | `me` |
@@ -159,13 +157,14 @@ CREATE TABLE requests (              -- 重送防護，保留 7 天
 | `GET /admin/accounts` | 帳號、錢包、停用狀態 |
 | `GET /admin/accounts/:id/transactions` | 交易紀錄 |
 | `POST /admin/accounts/:id/disable`、`/enable` | 停用、恢復 |
+| `POST /admin/accounts/:id/transfer` | `{to}`：把錢包與未領取道具轉到另一個帳號，原帳號停用（存檔遺失時用） |
 | `POST /admin/accounts/:id/grant` | `{coins,train,arcane,proof,items:[kind...],note}`，記為 `admin` 交易 |
 
 `server/scripts/admin.mjs` 包裝成指令：`node scripts/admin.mjs invites 3`、`... accounts`、`... grant <id> --coins 500` 等。
 
 ### 5.3 錯誤格式
 
-`{"error": "<代碼>", "message": "..."}`，HTTP 狀態碼：400 參數錯、401 權杖無效、403 停用、404 找不到、409 狀態衝突（已有出征、已領取）、422 餘額或限購不足、429 請求過多。前端依代碼顯示對應字串。
+`{"error": "<代碼>", "message": "..."}`，HTTP 狀態碼：400 參數錯、401 帳號密鑰無效、403 停用、404 找不到、409 狀態衝突（已有出征、已領取）、422 餘額或限購不足、429 請求過多。前端依代碼顯示對應字串。
 
 ## 6. 主要流程
 
@@ -179,9 +178,9 @@ sequenceDiagram
     U->>C: 輸入邀請碼、名稱
     C->>S: POST /v1/accounts {invite, name, migrate}
     S->>S: 檢查邀請碼、建立帳號、匯入錢包（reason=migrate）
-    S-->>C: {token, recovery, me}
-    C->>C: 權杖存 localStorage，存檔寫 migrated=帳號ID，本地幣與素材清零
-    C-->>U: 顯示復原碼（請抄下）
+    S-->>C: {account:{id, secret}, me}
+    C->>C: 存檔寫 account={id, secret}、migrated=帳號ID，本地幣與素材清零，立即存檔
+    C-->>U: 顯示帳號已建立（提示：換電腦時匯出、匯入存檔即可）
 ```
 
 `migrate` 數值上限：幣 10000、各素材 1000（防止明顯竄改的數字；超過則以上限匯入）。已有 `migrated` 的存檔不再送 `migrate`。
@@ -233,7 +232,7 @@ sequenceDiagram
 
 | 檔案 | 修改 |
 | --- | --- |
-| `src/dungeon/net.js`（新增） | `api(method, path, body)`：加權杖、逾時、錯誤轉換；`session` 物件（`me`、`online`、`lastSync`）只存在記憶體 |
+| `src/dungeon/net.js`（新增） | `api(method, path, body)`：從存檔取帳號密鑰加到標頭、逾時、錯誤轉換；`session` 物件（`me`、`online`、`lastSync`）只存在記憶體 |
 | `src/dungeon/config.js` | `server: { url, timeoutMs: 10000, syncMs: 60000 }`；本機開發可用 `localStorage.dungeonServer` 覆寫網址 |
 | `src/dungeon/core.js` | `dayKeyTW(t)`、`weekKeyTW(t)`（UTC+8、週一開始）；前後端共用 |
 | `src/dungeon/state.js` | 移除本地錢包操作（`buy`、`claimRun`、`levelClass` 的扣款）；改為「呼叫伺服器成功後才改本地」的非同步動作；`ensureDungeon` 加 `migrated`、`claimedItems`；舊的 `coins`、`mats`、`daily`、`weekly`、`run`、`history` 保留到匯入後清零 |
@@ -241,7 +240,7 @@ sequenceDiagram
 | `src/dungeon/ui.js` | 帳號區、離線橫幅、待領取清單、所有數字改讀 `session.me`（見第 8 節） |
 | `strings/*.json` | 新增 `dungeon_net_*`、`dungeon_acc_*`、錯誤代碼字串 |
 
-存檔欄位（`global.dungeon`）新增：`migrated`（帳號 ID 或 false）、`claimedItems`（最近 200 個已套用的道具 ID）。權杖存在 `localStorage.evolveDungeonAuth`，不在存檔裡，所以匯出存檔不會帶出權杖（FR-ACC-2）。
+存檔欄位（`global.dungeon`）新增：`account`（`{id, secret}` 或 null）、`migrated`（帳號 ID 或 false）、`claimedItems`（最近 200 個已套用的道具 ID）。帳號綁定存檔：一份存檔一個帳號，匯出、匯入時帳號跟著存檔走。已建立帳號時，設定頁匯出按鈕旁顯示提示「存檔含地下城帳號密鑰，給別人等於給出帳號」（FR-ACC-6），改動 `src/index.js` 匯出區一行。
 
 ## 8. UI/UX 設計
 
@@ -257,7 +256,7 @@ sequenceDiagram
 │ │ 建立帳號後才能出征與使用商店。                 │   │
 │ │ 邀請碼 [__________]  名稱 [__________]         │   │
 │ │ [建立帳號]                                     │   │
-│ │ 已有帳號？ 復原碼 [________________] [登入]    │   │
+│ │ 帳號綁定這份存檔；換電腦時匯出、匯入存檔即可。 │   │
 │ │ ⓘ 建立時會匯入此存檔的 120 幣與素材（一次）     │   │
 │ └────────────────────────────────────────────────┘   │
 │ 英雄等級 12 / 20   經驗值 340 / 535                  │
@@ -268,7 +267,7 @@ sequenceDiagram
 **英雄頁：已登入**
 
 ```
-┌ 地下城帳號 ── Sychien ● 已連線 ───── [顯示復原碼] [改名] ┐
+┌ 地下城帳號 ── Sychien ● 已連線 ─────────────── [改名] ┐
 │ 地下城幣 120 · 手冊 5 · 粉塵 0 · 證明 1                  │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -311,9 +310,9 @@ sequenceDiagram
 flowchart TD
     A[打開地下城頁籤] --> B{已解鎖?}
     B -- 否 --> B1[解鎖畫面（階段 1）]
-    B -- 是 --> C{有權杖?}
-    C -- 否 --> D[帳號區：建立或復原]
-    D -->|成功| E[顯示復原碼，提示抄下]
+    B -- 是 --> C{存檔有帳號?}
+    C -- 否 --> D[帳號區：輸入邀請碼建立]
+    D -->|成功| E[寫入存檔並立即存檔]
     E --> F
     C -- 是 --> F[同步 me]
     F -->|失敗| G[離線橫幅 + 本地功能可用]
@@ -327,7 +326,7 @@ flowchart TD
 
 - 送出中的按鈕顯示轉圈並停用，避免連點；回應回來才更新數字（不做樂觀更新，數字永遠是伺服器的）。
 - 錯誤以按鈕旁一行紅字顯示，3 秒後淡出；離線錯誤改用橫幅。
-- 復原碼只在建立帳號時、與按「顯示復原碼」時出現，旁邊有「複製」按鈕與「請存到安全的地方」提示。
+- 建立帳號成功後立即存檔，避免帳號建立了但密鑰還沒寫進存檔就關掉頁面。
 - 子頁籤標題加數字徽章：商店（待領取數）、副本（可領取時顯示「!」）。
 - 所有時間以玩家電腦的時區顯示；每日與每週重設提示固定寫「台灣時間 00:00」。
 
@@ -349,7 +348,7 @@ flowchart TD
 
 ## 10. 安全
 
-- 權杖 32 位元組隨機值，復原碼 20 字元（去掉易混淆字元，分 4 組），伺服器只存 SHA-256。
+- 帳號密鑰 32 位元組隨機值，伺服器只存 SHA-256。存檔遺失時沒有自助復原，由管理者把錢包轉到新帳號（`POST /admin/accounts/:id/transfer {to}`）。
 - 邀請碼 8 字元、一次性。
 - 英雄快照檢查：職業存在、技能屬於該職業、六項能力值為 0 到 10000 的整數。超出就拒絕（簡單防呆，完整上限檢查在階段 3）。
 - 每個帳號每分鐘最多 60 個請求（Durable Object 內計數），超過回 429。
