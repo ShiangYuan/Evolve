@@ -257,6 +257,14 @@ function partyFloors(soloResult){
     };
 }
 
+// The monster of a floor depends only on the floor, the difficulty and the party size (phase 4 FR-MIX-1).
+export function partyMonster(floor, diff, members, cfg = config){
+    const mon = monsterFor(floor, diff, cfg);
+    mon.maxHp = Math.round(mon.maxHp * (1 + cfg.party.hpPerMember * (members - 1)));
+    mon.hp = mon.maxHp;
+    return mon;
+}
+
 // snapshots: [{ cls, stats, skills }] in join order. One hero runs the phase 1 simulation unchanged (FR-PARTY-7).
 export function simulateParty(snapshots, diff, seed, cfg = config){
     if (snapshots.length === 1){
@@ -282,9 +290,7 @@ export function simulateParty(snapshots, diff, seed, cfg = config){
             });
         }
         team.forEach(u => { u.shield = 0; u.skills.forEach(s => { s.used = false; }); });
-        const mon = monsterFor(f, diff, cfg);
-        mon.maxHp = Math.round(mon.maxHp * (1 + cfg.party.hpPerMember * (team.length - 1)));
-        mon.hp = mon.maxHp;
+        const mon = partyMonster(f, diff, team.length, cfg);
         const outs = team.map(() => ({ dealt: 0, taken: 0, hpLeft: 0, down: false, healed: 0, shielded: 0 }));
         // Acting order: agility high to low; heroes before the monster on ties, then join order.
         const order = team.map(u => ({ hero: u })).concat([{ hero: null }]);
