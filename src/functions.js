@@ -13,6 +13,7 @@ import { universeLevel, universeAffix, alevel } from './achieve.js';
 import { astrologySign, astroVal } from './seasons.js';
 import { shipCosts, TPShipDesc } from './truepath.js';
 import { mechCost, mechDesc } from './portal.js';
+import { cardPoolActive } from './dungeon/state.js';
 
 var popperRef = false;
 export function popover(id,content,opts){
@@ -161,7 +162,7 @@ export function loopTimers(){
     // The constant by which the time is accelerated when atrack.t > 0.
     const timeAccelerationFactor = 2;
 
-    const aTimeMultiplier = atrack.t > 0 ? 1 / timeAccelerationFactor : 1;
+    const aTimeMultiplier = (atrack.t > 0 || cardPoolActive(global)) ? 1 / timeAccelerationFactor : 1;
     return {
         webWorkerMainTimer,
         mainTimer: Math.ceil(webWorkerMainTimer * aTimeMultiplier),

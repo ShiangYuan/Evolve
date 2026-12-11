@@ -4,6 +4,7 @@
   "description": "Evolve Idle",
   "private": true,
   "scripts": {
+    "test": "node test/run.mjs",
     "build": "npm run evolve && npm run evolve-less && npm run wiki && npm run wiki-less",
     "build-debug": "npm run evolve-debug && npm run evolve-less && npm run wiki-debug && npm run wiki-less",
     "build-win": "npm run evolve && npm run evolve-less-win && npm run wiki && npm run wiki-less-win",

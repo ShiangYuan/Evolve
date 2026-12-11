@@ -14,6 +14,7 @@ import { renderFortress, buildFortress, drawMechLab, clearMechDrag, drawHellObse
 import { renderEdenic } from './edenic.js';
 import { drawShipYard, clearShipDrag, renderTauCeti } from './truepath.js';
 import { arpa, clearGeneticsDrag } from './arpa.js';
+import { drawDungeon } from './dungeon/ui.js';
 
 export function mainVue(){
     vBind({
@@ -308,6 +309,7 @@ export function initTabs(){
         loadTab(`mTabResource`);
         loadTab(`mTabArpa`);
         loadTab(`mTabStats`);
+        loadTab(`mTabDungeon`);
         loadTab(`mTabObserve`);
     }
     else {
@@ -329,6 +331,7 @@ export function loadTab(tab){
         clearElement($(`#mTabResource`));
         clearElement($(`#mTabArpa`));
         clearElement($(`#mTabStats`));
+        clearElement($(`#mTabDungeon`));
         clearElement($(`#mTabObserve`));
     }
     else {
@@ -873,6 +876,12 @@ export function loadTab(tab){
         case 7:
             if (!global.settings.tabLoad){
                 tagEvent('page_view',{ page_title: `Evolve - Settings` });
+            }
+            break;
+        case 8:
+        case 'mTabDungeon':
+            if (global.settings.showDungeon){
+                drawDungeon();
             }
             break;
         case 'mTabObserve':
@@ -1467,6 +1476,15 @@ export function index(){
     </b-tab-item>`);
 
     tabs.append(settings);
+
+    // Dungeon Tab (index 8, right of Settings; the hidden observe tab stays last)
+    let dungeon = $(`<b-tab-item :visible="s.showDungeon">
+        <template slot="header">
+            {{ 'dungeon_tab' | label }}
+        </template>
+        <div id="mTabDungeon"></div>
+    </b-tab-item>`);
+    tabs.append(dungeon);
 
     // (Hidden Last Tab) Hell Observation Tab
     let observe = $(`<b-tab-item disabled>

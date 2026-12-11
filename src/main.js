@@ -22,6 +22,7 @@ import { index, mainVue, initTabs, loadTab } from './index.js';
 import { setWeather, seasonDesc, astrologySign, astroVal } from './seasons.js';
 import { getTopChange } from './wiki/change.js';
 import { enableDebug, updateDebugData } from './debug.js';
+import { cardPoolActive, consumeCardPool, dungeonTick } from './dungeon/hooks.js';
 
 {
     $(document).ready(function() {
@@ -12843,9 +12844,20 @@ function longLoop(){
         global.settings.at--;
         if (global.settings.at <= 0 || atrack.t <= 0){
             global.settings.at = 0;
+            // The dungeon card pool keeps the loop accelerated, so only restart if it is empty.
+            if (!cardPoolActive()){
+                restartNeeded = true;
+            }
+        }
+    }
+    else if (consumeCardPool()){
+        // Dungeon speed cards: spent only after the native accelerated time is gone.
+        if (!cardPoolActive()){
             restartNeeded = true;
         }
     }
+
+    dungeonTick(currentTimestamp);
 
     if (restartNeeded){
         gameLoop('stop');

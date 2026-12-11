@@ -1,0 +1,360 @@
+// Dungeon state and player actions. Every function takes the game's global object `g` as a parameter
+// so it can be tested with a fake object. Actions return false (and change nothing) when not allowed.
+import { config } from './config.js';
+import { hashSeed } from './rng.js';
+import {
+    applyExp, levelCap, trainCost, relicSlots, achievementStars, achievementBonus, finalStats,
+    makeRelic, simulateRun, runRewards, dayKey, weekKey
+} from './core.js';
+
+export const DUNGEON_VERSION = 1;
+
+export function defaultDungeon(){
+    const classes = {};
+    Object.keys(config.classes).forEach(function(id){
+        if (config.classes[id].base){ classes[id] = { lv: 1, skills: [] }; }
+    });
+    return {
+        v: DUNGEON_VERSION,
+        unlocked: false,
+        hero: { exp: 0, level: 1, cls: 'warrior', classes, relics: [] },
+        capTier: 0,
+        relics: [],
+        nextRelicId: 1,
+        mats: { train: 0, arcane: 0, proof: 0 },
+        coins: 0,
+        cards: { small: 0, mid: 0, large: 0 },
+        cardAt: 0,
+        daily: { key: '', coins: 0, cleared: false, buys: {} },
+        weekly: { key: '', buys: {} },
+        run: null,
+        history: []
+    };
+}
+
+// Creates or upgrades g.dungeon without touching anything else (FR-SAV-2).
+export function ensureDungeon(g){
+    const def = defaultDungeon();
+    if (!g.dungeon || typeof g.dungeon !== 'object'){
+        g.dungeon = def;
+    }
+    else {
+        Object.keys(def).forEach(function(k){
+            if (g.dungeon[k] === undefined){ g.dungeon[k] = def[k]; }
+        });
+        g.dungeon.v = DUNGEON_VERSION;
+    }
+    if (g.settings){
+        g.settings.showDungeon = dungeonVisible(g);
+        if (g.settings.dungeonTabs === undefined){ g.settings.dungeonTabs = 0; }
+    }
+    return g.dungeon;
+}
+
+export function dungeonVisible(g){
+    return !!(g.stats && g.stats.reset && g.stats.reset >= 1);
+}
+
+function plasmidKey(g){
+    return g.race && g.race.universe === 'antimatter' ? 'AntiPlasmid' : 'Plasmid';
+}
+
+export function unlockCost(g){
+    return { res: plasmidKey(g), amount: config.unlockCost };
+}
+
+export function canUnlock(g){
+    const d = g.dungeon;
+    const c = unlockCost(g);
+    return !d.unlocked && dungeonVisible(g) && g.prestige[c.res] && g.prestige[c.res].count >= c.amount;
+}
+
+export function unlock(g){
+    if (!canUnlock(g)){ return false; }
+    const c = unlockCost(g);
+    g.prestige[c.res].count -= c.amount;
+    g.dungeon.unlocked = true;
+    return true;
+}
+
+// ---- Level ----
+
+export function heroCap(g){
+    return levelCap(g.dungeon.capTier);
+}
+
+export function gainExp(g, amount){
+    const h = g.dungeon.hero;
+    const before = h.level;
+    const r = applyExp(h.level, h.exp + amount, heroCap(g));
+    h.level = r.level;
+    h.exp = r.exp;
+    return h.level - before;
+}
+
+export function nextCapBreak(g){
+    const tier = g.dungeon.capTier + 1;
+    return config.capBreak[tier] ? { tier, ...config.capBreak[tier] } : null;
+}
+
+// Returns the [resource, amount] the player can pay with, or null.
+export function capBreakPayment(g){
+    const next = nextCapBreak(g);
+    if (!next || !next.open){ return null; }
+    for (const [res, amt] of next.any){
+        if (g.prestige[res] && g.prestige[res].count >= amt){ return [res, amt]; }
+    }
+    return null;
+}
+
+export function breakCap(g){
+    if (!g.dungeon.unlocked){ return false; }
+    const pay = capBreakPayment(g);
+    if (!pay){ return false; }
+    g.prestige[pay[0]].count -= pay[1];
+    g.dungeon.capTier++;
+    gainExp(g, 0);
+    return true;
+}
+
+// ---- Classes ----
+
+// A run locks the hero (class, relics) from departure until its rewards are claimed.
+export function runActive(g){
+    return !!g.dungeon.run;
+}
+
+export function canLevelClass(g, cls){
+    const c = g.dungeon.hero.classes[cls];
+    return !!c && c.lv < config.classMaxLevel && g.dungeon.mats.train >= trainCost(c.lv);
+}
+
+export function levelClass(g, cls){
+    if (!canLevelClass(g, cls)){ return false; }
+    const c = g.dungeon.hero.classes[cls];
+    g.dungeon.mats.train -= trainCost(c.lv);
+    c.lv++;
+    return true;
+}
+
+export function canLearnSkill(g, cls, idx){
+    const c = g.dungeon.hero.classes[cls];
+    if (!c){ return false; }
+    const skill = config.classes[cls].skills[idx];
+    return !!skill && !c.skills.includes(skill) && c.lv >= config.skillLevels[idx] && g.dungeon.mats.arcane >= config.skillCost[idx];
+}
+
+export function learnSkill(g, cls, idx){
+    if (!canLearnSkill(g, cls, idx)){ return false; }
+    g.dungeon.mats.arcane -= config.skillCost[idx];
+    g.dungeon.hero.classes[cls].skills.push(config.classes[cls].skills[idx]);
+    return true;
+}
+
+export function canPromote(g, adv){
+    const def = config.classes[adv];
+    const h = g.dungeon.hero;
+    if (!def || !def.from || h.classes[adv]){ return false; }
+    const base = h.classes[def.from];
+    return h.level >= config.promote.heroLevel && !!base && base.lv >= config.promote.classLevel && g.dungeon.mats.proof >= config.promote.proof;
+}
+
+export function promote(g, adv){
+    if (!canPromote(g, adv)){ return false; }
+    g.dungeon.mats.proof -= config.promote.proof;
+    g.dungeon.hero.classes[adv] = { lv: 1, skills: [] };
+    return true;
+}
+
+export function switchClass(g, cls){
+    if (runActive(g) || !g.dungeon.hero.classes[cls]){ return false; }
+    g.dungeon.hero.cls = cls;
+    return true;
+}
+
+// ---- Relics ----
+
+export function findRelic(g, id){
+    return g.dungeon.relics.find(r => r.id === id);
+}
+
+export function equipRelic(g, id){
+    const h = g.dungeon.hero;
+    if (runActive(g) || !findRelic(g, id) || h.relics.includes(id) || h.relics.length >= relicSlots(h.level)){ return false; }
+    h.relics.push(id);
+    return true;
+}
+
+export function unequipRelic(g, id){
+    const h = g.dungeon.hero;
+    if (runActive(g) || !h.relics.includes(id)){ return false; }
+    h.relics = h.relics.filter(r => r !== id);
+    return true;
+}
+
+export function decomposeRelic(g, id){
+    const relic = findRelic(g, id);
+    if (!relic || g.dungeon.hero.relics.includes(id)){ return false; }
+    g.dungeon.relics = g.dungeon.relics.filter(r => r.id !== id);
+    gainExp(g, config.rarity[relic.rarity].decomposeExp);
+    return true;
+}
+
+// ---- Stats ----
+
+export function achBonus(g){
+    return achievementBonus(achievementStars(g.stats && g.stats.achieve));
+}
+
+export function heroStats(g, cls){
+    const h = g.dungeon.hero;
+    cls = cls || h.cls;
+    const relics = h.relics.map(id => findRelic(g, id)).filter(Boolean);
+    return finalStats(cls, h.classes[cls].lv, relics, achBonus(g));
+}
+
+export function heroSnapshot(g){
+    const h = g.dungeon.hero;
+    return {
+        cls: h.cls,
+        lv: h.classes[h.cls].lv,
+        level: h.level,
+        skills: h.classes[h.cls].skills.slice(),
+        stats: heroStats(g)
+    };
+}
+
+// ---- Reset hook ----
+
+// Called before the game wipes the current race. Returns what was granted, or null.
+export function onReset(g, end, { species, genus, now }){
+    const d = g.dungeon;
+    if (!d || !d.unlocked || g.sim){ return null; }
+    const tier = config.resets[end] || 1;
+    const exp = config.tierExp[tier];
+    const levels = gainExp(g, exp);
+    const relic = makeRelic({
+        id: d.nextRelicId++,
+        race: species, genus, tier,
+        seed: hashSeed(g.seed, g.stats ? g.stats.reset : 0, end, d.nextRelicId),
+        time: now
+    });
+    d.relics.push(relic);
+    d.lastGain = { end, tier, exp, levels, relic: relic.id, t: now };
+    return { tier, exp, levels, relic, known: !!config.resets[end] };
+}
+
+// ---- Daily / weekly ----
+
+export function todayKey(now){
+    return dayKey(new Date(now));
+}
+
+function refreshPeriods(g, now){
+    const d = g.dungeon;
+    const date = new Date(now);
+    const dk = dayKey(date), wk = weekKey(date);
+    if (d.daily.key !== dk){ d.daily = { key: dk, coins: 0, cleared: false, buys: {} }; }
+    if (d.weekly.key !== wk){ d.weekly = { key: wk, buys: {} }; }
+}
+
+// ---- Dungeon runs ----
+
+export function canStartRun(g, diff){
+    return g.dungeon.unlocked && !g.dungeon.run && config.dungeon.difficulty[diff] !== undefined;
+}
+
+export function startRun(g, diff, now){
+    if (!canStartRun(g, diff)){ return false; }
+    const snapshot = heroSnapshot(g);
+    const seed = hashSeed(now, g.seed, g.dungeon.history.length);
+    const result = simulateRun(snapshot, diff, seed);
+    g.dungeon.run = { diff, start: now, seed, snapshot, result, revealed: 0, done: false, rewards: null };
+    return true;
+}
+
+// Advances the run by real time. Returns the floors newly revealed (for messages).
+export function tickRun(g, now){
+    const run = g.dungeon.run;
+    if (!run || run.done){ return []; }
+    const total = run.result.floors.length;
+    const target = Math.min(total, Math.floor((now - run.start) / config.dungeon.floorMs));
+    const revealed = [];
+    while (run.revealed < target){
+        revealed.push(run.result.floors[run.revealed]);
+        run.revealed++;
+    }
+    if (run.revealed >= total){
+        refreshPeriods(g, now);
+        run.rewards = runRewards(run.result, run.diff, { dailyCoins: g.dungeon.daily.coins, clearedToday: g.dungeon.daily.cleared });
+        run.done = true;
+    }
+    return revealed;
+}
+
+export function claimRun(g, now){
+    const d = g.dungeon;
+    const run = d.run;
+    if (!run || !run.done){ return false; }
+    refreshPeriods(g, now);
+    const r = run.rewards;
+    d.coins += r.coins;
+    d.daily.coins += r.coins;
+    if (r.firstClear){ d.daily.cleared = true; }
+    d.mats.train += r.train;
+    d.mats.arcane += r.arcane;
+    d.mats.proof += r.proof;
+    d.history.unshift({ t: run.start, diff: run.diff, cls: run.snapshot.cls, floors: run.result.floors, cleared: run.result.cleared, rewards: r });
+    if (d.history.length > config.dungeon.historyMax){ d.history.length = config.dungeon.historyMax; }
+    d.run = null;
+    return true;
+}
+
+// ---- Shop and cards ----
+
+export function shopRemaining(g, item, now){
+    refreshPeriods(g, now);
+    const def = config.shop[item];
+    if (def.daily){ return def.daily - (g.dungeon.daily.buys[item] || 0); }
+    if (def.weekly){ return def.weekly - (g.dungeon.weekly.buys[item] || 0); }
+    return Infinity;
+}
+
+export function canBuy(g, item, now){
+    const def = config.shop[item];
+    return !!def && g.dungeon.unlocked && g.dungeon.coins >= def.price && shopRemaining(g, item, now) > 0;
+}
+
+export function buy(g, item, now){
+    if (!canBuy(g, item, now)){ return false; }
+    const d = g.dungeon, def = config.shop[item];
+    d.coins -= def.price;
+    if (def.daily){ d.daily.buys[item] = (d.daily.buys[item] || 0) + 1; }
+    if (def.weekly){ d.weekly.buys[item] = (d.weekly.buys[item] || 0) + 1; }
+    if (def.card){ d.cards[def.card]++; }
+    if (def.mats){ Object.keys(def.mats).forEach(k => { d.mats[k] += def.mats[k]; }); }
+    return true;
+}
+
+export function canUseCard(g, type){
+    const d = g.dungeon;
+    return d.cards[type] > 0 && d.cardAt + config.cards[type] <= config.cardPoolMax;
+}
+
+export function useCard(g, type){
+    if (!canUseCard(g, type)){ return false; }
+    g.dungeon.cards[type]--;
+    g.dungeon.cardAt += config.cards[type];
+    return true;
+}
+
+export function cardPoolActive(g){
+    return !!(g.dungeon && g.dungeon.cardAt > 0);
+}
+
+// Spends one game day from the card pool. Returns true if a day was spent.
+export function consumeCardPool(g){
+    if (!cardPoolActive(g)){ return false; }
+    g.dungeon.cardAt--;
+    return true;
+}
