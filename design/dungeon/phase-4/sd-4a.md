@@ -2,7 +2,7 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 版本 | v0.1 |
+| 版本 | v0.2 |
 | 狀態 | 已確認 |
 | 依據 | `sa.md` v0.3（FR-BAL、FR-ADMUI、FR-SIM、FR-MIX、NFR-1 到 5）、`../phase-3/sd.md` |
 | 不含 | 新副本、首領、進階職業、每週輪替商店（FR-NEW、FR-ROT），在 4b 設計 |
@@ -12,13 +12,13 @@
 1. **程式碼裡的 `config.js` 是預設值，伺服器只存「改過的欄位」**。平衡表是一份稀疏的覆寫清單，例如 `{"shop.card_mid.price": 150}`。沒改過的欄位永遠跟著程式碼的預設值，之後 4b 加新欄位也不必搬資料。
 2. **同一份合併規則、同一份戰鬥程式**。合併、驗證、差異計算放在 `src/dungeon/balance.js`，遊戲、伺服器、管理網頁三邊都用這一份（NFR-2）。`core.js` 的函式本來就有 `cfg` 參數，模擬器和舊版本結算直接傳入對應版本的設定。
 3. **調數字不用部署，加種類才要**（NFR-1）。平衡表只能改既有欄位的值，不能新增欄位；新職業、新技能、新商品屬於 4b 的程式修改。
-4. **管理網頁跟著伺服器部署**。網頁放在 Worker 的靜態檔案（Workers Static Assets，靜態檔案請求免費），網址是 `https://evolve-dungeon.evolve-dungeon-server.workers.dev/admin.html`。這樣網頁與 API 同源、不需要 CORS，網頁內建的預設值也一定與伺服器相同；不用等 PR 合併到 master 才能用。
+4. **管理網頁跟著伺服器部署**。整個網頁（HTML、樣式、程式）在部署時打包成一個字串，由 Worker 直接回應，網址是 `https://evolve-dungeon.evolve-dungeon-server.workers.dev/admin.html`。這樣網頁與 API 同源、不需要 CORS，網頁內建的預設值也一定與伺服器相同；不用等 PR 合併到 master 才能用。
 5. **出錯就退回預設**（NFR-3）。存檔時嚴格驗證；讀取時寬鬆處理：不認得的欄位忽略、不合法的值用預設值，絕不讓遊戲無法開啟。
 
 ## 2. 整體架構
 
 ```
-             ┌─────────────── 管理網頁 /admin.html（Worker 靜態檔）───────────────┐
+             ┌──────────── 管理網頁 /admin.html（由 Worker 回應）─────────────────┐
              │ 平衡表表單 ─ 差異預覽 ─ 存檔      模擬器（瀏覽器內跑 core.js）        │
              │ 歷史 ─ 還原                       帳號、房間（原指令列功能）          │
              └───────────────┬────────────────────────────────────────────────┘
@@ -39,11 +39,12 @@
 | `src/dungeon/balance-meta.js`（新） | 每個欄位的分類、中文說明、單位、範圍；管理網頁表單由它產生 |
 | `src/dungeon/admin/`（新） | 管理網頁原始碼：`main.js`、`api.js`、`balance-tab.js`、`sim-tab.js`、`history-tab.js`、`accounts-tab.js`、`rooms-tab.js`、`admin.css` |
 | `src/dungeon/sim.js`（新） | 模擬器核心（純函式）：依輸入組英雄快照、跑 N 場、彙總；單元測試與網頁共用 |
-| `server/public/admin.html`（新） | 管理網頁外殼；`admin.js` 由建置產生，不提交 |
-| `server/scripts/build-admin.mjs`（新） | 用 esbuild 把 `src/dungeon/admin/main.js` 打包成 `server/public/admin.js` |
+| `server/admin/admin.html`、`admin.css`（新） | 管理網頁外殼與樣式 |
+| `server/scripts/build-admin.mjs`（新） | 用 esbuild 打包 `src/dungeon/admin/main.js`，連同外殼與樣式產生 `server/src/admin-page.js`（一個 HTML 字串，不提交） |
 | `server/src/balance.js`（新） | Ledger 混入：版本表、讀取、存檔、還原、依版本取設定 |
 | `server/src/ledger.js`、`rooms.js` | 每個請求前確認已套用目前版本；房間記錄版本；新 API |
-| `server/wrangler.toml` | 加 `[assets]` 與 `[build]` |
+| `server/src/index.js` | `GET /admin.html` 直接回應管理網頁，不進 Durable Object |
+| `server/wrangler.toml` | 加 `[build]`，部署與本機開發前先建置管理網頁 |
 | `src/dungeon/online.js`、`live.js`、`hooks.js` | 遊戲端下載、快取、套用平衡表 |
 | `server/scripts/admin.mjs` | 加 `balance` 指令（備援） |
 
@@ -180,18 +181,9 @@ ALTER TABLE rooms ADD COLUMN floor_ms INTEGER;  -- 出發時的每層時間，�
 
 ### 7.3 管理網頁靜態檔
 
-`wrangler.toml`：
+`GET /admin.html`（與 `/admin`）由 Worker 入口直接回應打包好的 HTML，不經過 Durable Object。`wrangler.toml` 的 `[build]` 在部署與本機開發前執行 `scripts/build-admin.mjs`；`npm test` 也會先執行它。
 
-```toml
-[assets]
-directory = "./public"
-not_found_handling = "none"
-
-[build]
-command = "node scripts/build-admin.mjs"
-```
-
-`/v1/*`、`/admin/*` 不在 `public/` 裡，照舊進 Worker；`/admin.html`、`/admin.js`、`/admin.css` 由靜態檔案直接回應。`public/admin.js` 列入 `.gitignore`，部署時自動建置。
+原本打算用 Workers Static Assets，但這個開發環境上傳靜態檔時會被網路代理換掉授權標頭而失敗，所以改由 Worker 回應。差別只是每開一次管理網頁算 1 次 Worker 請求（免費額度每天 10 萬次）。
 
 ## 8. 遊戲端
 

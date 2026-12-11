@@ -53,6 +53,15 @@ afterEach(async () => {
 });
 
 describe('balance versions', () => {
+    it('SV-BAL-20 the Worker serves the admin page without data', async () => {
+        const res = await exports.default.fetch(new Request('https://api.test/admin.html'));
+        expect(res.status).toBe(200);
+        expect(res.headers.get('content-type')).toMatch(/text\/html/);
+        const html = await res.text();
+        expect(html).toContain('地下城管理');
+        expect(html).not.toContain('test-admin');
+    });
+
     it('SV-BAL-1 a fresh database is version 0', async () => {
         const b = await current();
         expect(b.ver).toBe(0);

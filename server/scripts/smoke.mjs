@@ -44,8 +44,6 @@ const { defaultsHash } = await import('../../src/dungeon/balance.js');
 const page = await fetch(SERVER + '/admin.html');
 assert.equal(page.status, 200);
 assert.match(await page.text(), /地下城管理/);
-const js = await fetch(SERVER + '/admin.js');
-assert.equal(js.status, 200);
 console.log('ok   admin page served');
 const pub = await call('GET', '/v1/balance');
 assert.equal(pub.status, 200);

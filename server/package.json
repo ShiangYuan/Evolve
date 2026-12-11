@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "\"$npm_node_execpath\" node_modules/wrangler/bin/wrangler.js dev",
     "deploy": "\"$npm_node_execpath\" node_modules/wrangler/bin/wrangler.js deploy",
-    "test": "\"$npm_node_execpath\" node_modules/vitest/vitest.mjs run"
+    "build-admin": "\"$npm_node_execpath\" scripts/build-admin.mjs",
+    "test": "\"$npm_node_execpath\" scripts/build-admin.mjs && \"$npm_node_execpath\" node_modules/vitest/vitest.mjs run"
   },
   "engines": {
     "node": ">=18"
