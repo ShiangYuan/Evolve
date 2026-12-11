@@ -3,7 +3,7 @@
 | 項目 | 內容 |
 | --- | --- |
 | 版本 | v0.2 |
-| 狀態 | 待確認（v0.2 已納入第一輪回覆） |
+| 狀態 | 已確認（2026-12-11） |
 | 上層文件 | [系統大綱](https://claude.ai/artifact/CioLetrk7736BqTqPkdqn1)、[專案進度規劃](https://claude.ai/artifact/1BfiJ6iRE5jc6Ep6X8uewb) |
 | 後續文件 | `sd.md`（系統設計）、`test-plan.md`（測試計畫），本文件確認後撰寫 |
 
