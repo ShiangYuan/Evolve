@@ -2,7 +2,7 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 版本 | v0.3 |
+| 版本 | v0.4 |
 | 狀態 | 待確認 |
 | 依據 | `sa.md` v0.2、`../phase-1/sd.md` |
 
@@ -176,11 +176,12 @@ sequenceDiagram
     participant U as 玩家
     participant C as 前端
     participant S as 伺服器
-    U->>C: 按下解鎖（花質粒，階段 1）
+    U->>C: 按下解鎖（質粒足夠才可按）
     C->>S: POST /v1/accounts {reqId, migrate}
+    Note over C: 失敗或逾時：顯示「需要連線」，不扣質粒，解鎖取消
     S->>S: 檢查 IP 與總數上限、建立帳號、匯入錢包（reason=migrate）
     S-->>C: {account:{id, secret}, me}
-    C->>C: 存檔寫 account={id, secret}、migrated=帳號ID，本地幣與素材清零，立即存檔
+    C->>C: 扣質粒、unlocked=true，存檔寫 account={id, secret}、migrated=帳號ID，本地幣與素材清零，立即存檔
     C-->>U: 顯示帳號已建立（提示：換電腦時匯出、匯入存檔即可）
 ```
 
