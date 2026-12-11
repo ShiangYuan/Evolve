@@ -39,6 +39,22 @@ console.log('ok   wrong secret refused');
 assert.equal((await call('GET', '/admin/accounts', { admin: 'wrong' })).status, 401);
 console.log('ok   admin needs the key');
 
+// Phase 4a: the admin page, the public balance and the admin balance (read only: no version is saved here).
+const { defaultsHash } = await import('../../src/dungeon/balance.js');
+const page = await fetch(SERVER + '/admin.html');
+assert.equal(page.status, 200);
+assert.match(await page.text(), /地下城管理/);
+const js = await fetch(SERVER + '/admin.js');
+assert.equal(js.status, 200);
+console.log('ok   admin page served');
+const pub = await call('GET', '/v1/balance');
+assert.equal(pub.status, 200);
+assert.equal(typeof pub.body.ver, 'number');
+assert.equal(me.body.balanceVer, pub.body.ver);
+const bal = await call('GET', '/admin/balance', { admin: KEY });
+assert.equal(bal.body.defaultsHash, defaultsHash(), 'server defaults match this build');
+console.log('ok   balance v' + pub.body.ver + ', defaults match');
+
 // Phase 3: a two-player room and a live push.
 const second = (await call('POST', '/v1/accounts', { body: { reqId: 'smoke-' + randomUUID() }, admin: KEY })).body.account;
 const snap = { cls: 'warrior', stats: { str: 20, con: 20, int: 5, agi: 10, def: 10, eva: 5 }, skills: [], lv: 5 };

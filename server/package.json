@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",
+    "esbuild": "^0.28.2",
     "vitest": "^4.1.12",
     "wrangler": "^4.173.1"
   },

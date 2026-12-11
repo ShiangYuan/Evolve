@@ -16,3 +16,10 @@ new_sqlite_classes = ["Ledger"]
 
 # Secrets (wrangler secret put): ADMIN_KEY, IP_SALT
 # Local dev / tests: .dev.vars or vitest config. TEST_MODE=1 allows the X-Test-Now clock header.
+
+# Phase 4a admin page: static files served by Cloudflare before the Worker runs (free requests).
+[assets]
+directory = "./public"
+
+[build]
+command = "node scripts/build-admin.mjs"
