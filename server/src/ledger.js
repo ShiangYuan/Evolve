@@ -6,6 +6,7 @@ import { trainCost, dayKeyTW, weekKeyTW } from '../../src/dungeon/core.js';
 import { ApiError, json, randomHex, sha256, readJson } from './util.js';
 import { validateName } from './validate.js';
 import { roomMethods, ROOM_SCHEMA } from './rooms.js';
+import { balanceMethods, BALANCE_SCHEMA } from './balance.js';
 
 const MATS = ['coins', 'train', 'arcane', 'proof'];
 const S = config.server;
@@ -48,8 +49,10 @@ export class Ledger extends DurableObject {
         this.sql = ctx.storage.sql;
         this.rate = new Map();
         ctx.blockConcurrencyWhile(async () => {
-            (SCHEMA + ROOM_SCHEMA).split(';').map(q => q.trim()).filter(Boolean).forEach(q => this.sql.exec(q));
+            (SCHEMA + ROOM_SCHEMA + BALANCE_SCHEMA).split(';').map(q => q.trim()).filter(Boolean).forEach(q => this.sql.exec(q));
             this.migrateRuns();
+            this.migrateBalance();
+            this.loadBalance();
         });
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
     }
@@ -132,6 +135,7 @@ export class Ledger extends DurableObject {
             room: room ? this.roomView(room, accountId, now) : null,
             results: this.results(accountId),
             run: this.legacyRun(room, accountId, now),
+            balanceVer: this.balance.ver,
             serverTime: now
         };
     }
@@ -200,7 +204,7 @@ export class Ledger extends DurableObject {
             return await this.route(request);
         }
         catch (e){
-            if (e instanceof ApiError){ return json({ error: e.code, message: e.message }, e.status); }
+            if (e instanceof ApiError){ return json({ error: e.code, message: e.message, ...(e.extra || {}) }, e.status); }
             console.error(e);
             return json({ error: 'server_error' }, 500);
         }
@@ -219,6 +223,10 @@ export class Ledger extends DurableObject {
 
         if (method === 'POST' && path === '/v1/accounts'){
             return this.createAccount(request, now);
+        }
+        if (method === 'GET' && path === '/v1/balance'){
+            this.rateLimit('ip:' + (request.headers.get('X-Client-IP') || ''), now);
+            return json(this.publicBalance(url));
         }
 
         this.push(this.tick(now), now);
@@ -362,6 +370,14 @@ export class Ledger extends DurableObject {
 
     async admin(method, path, request, now){
         const body = method === 'GET' ? {} : await readJson(request);
+        if (path.startsWith('/admin/balance')){
+            const res = this.adminBalance(method, path, new URL(request.url), body, now);
+            if (res){ return res; }
+            throw new ApiError(404, 'not_found');
+        }
+        if (method === 'GET' && path === '/admin/settings'){
+            return json({ max_accounts: this.setting('max_accounts', S.maxAccounts), signups_per_ip_day: this.setting('signups_per_ip_day', S.signupsPerIpDay) });
+        }
         if (method === 'GET' && path === '/admin/accounts'){
             return json(this.rows('SELECT a.id, a.name, a.disabled, a.created_at, w.coins, w.train, w.arcane, w.proof FROM accounts a JOIN wallets w ON w.account_id = a.id ORDER BY a.created_at'));
         }
@@ -423,4 +439,4 @@ export class Ledger extends DurableObject {
     }
 }
 
-Object.assign(Ledger.prototype, roomMethods);
+Object.assign(Ledger.prototype, roomMethods, balanceMethods);
