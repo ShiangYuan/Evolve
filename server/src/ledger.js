@@ -52,6 +52,7 @@ export class Ledger extends DurableObject {
             (SCHEMA + ROOM_SCHEMA + BALANCE_SCHEMA).split(';').map(q => q.trim()).filter(Boolean).forEach(q => this.sql.exec(q));
             this.migrateRuns();
             this.migrateBalance();
+            this.migrateCombat();
             this.loadBalance();
         });
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
@@ -69,9 +70,9 @@ export class Ledger extends DurableObject {
         return this.testClock ? Number(t) : Date.now();
     }
 
-    // Local integration tests may shorten floors (only with TEST_MODE=1).
-    floorMs(){
-        return this.env.TEST_MODE === '1' && this.env.TEST_FLOOR_MS ? Number(this.env.TEST_FLOOR_MS) : config.dungeon.floorMs;
+    // Local integration tests may speed up expeditions (only with TEST_MODE=1); null keeps combat.timeScale.
+    testTimeScale(){
+        return this.env.TEST_MODE === '1' && this.env.TEST_TIME_SCALE ? Number(this.env.TEST_TIME_SCALE) : null;
     }
 
     setting(key, def){

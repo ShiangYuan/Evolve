@@ -1,7 +1,8 @@
 // Phase 3 rooms: party runs (and solo runs, which are one-person rooms), the alarm that starts, reveals and
 // settles them, and WebSocket pushes (phase 3 SD sections 5, 8 and 9). Mixed into the Ledger class.
 import { config } from '../../src/dungeon/config.js';
-import { simulateParty, runRewards, partyBonus, dayKeyTW } from '../../src/dungeon/core.js';
+import { runRewards, partyBonus, dayKeyTW } from '../../src/dungeon/core.js';
+import { simulateExpedition } from '../../src/dungeon/combat.js';
 import { ApiError, randomHex } from './util.js';
 import { validateSnapshot } from './validate.js';
 
@@ -36,9 +37,7 @@ export const roomMethods = {
         if (this.setting('schema_version', 2) >= 3){ return; }
         this.ctx.storage.transactionSync(() => {
             this.rows('SELECT * FROM runs WHERE claimed_at IS NULL').forEach(r => {
-                const solo = JSON.parse(r.result);
-                const result = simulateParty([JSON.parse(r.snapshot)], r.diff, r.seed);
-                if (result.floors.length !== solo.floors.length){ return; }
+                const result = simulateExpedition([JSON.parse(r.snapshot)], r.diff, r.seed);
                 this.sql.exec("INSERT OR IGNORE INTO rooms (id, code, host, diff, state, created_at, start, seed, result) VALUES (?, NULL, ?, ?, 'running', ?, ?, ?, ?)",
                     r.id, r.account_id, r.diff, r.start, r.start, r.seed, JSON.stringify(result));
                 this.sql.exec('INSERT OR IGNORE INTO members (room_id, account_id, slot, snapshot, joined_at) VALUES (?, ?, 0, ?, ?)',
@@ -46,6 +45,16 @@ export const roomMethods = {
                 this.sql.exec('UPDATE runs SET claimed_at = ? WHERE id = ?', r.start, r.id);
             });
             this.sql.exec("INSERT INTO settings (key, value) VALUES ('schema_version', '3') ON CONFLICT (key) DO UPDATE SET value = '3'");
+        });
+    },
+
+    // schema_version 4 -> 5 (phase 4b SD 7.1): results of the old turn-based combat cannot be revealed or
+    // settled by the new model, so rooms still gathering or running are disbanded without rewards.
+    migrateCombat(){
+        if (this.setting('schema_version', 2) >= 5){ return; }
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec(`UPDATE rooms SET state = 'disbanded', code = NULL WHERE state IN ${ACTIVE}`);
+            this.sql.exec("INSERT INTO settings (key, value) VALUES ('schema_version', '5') ON CONFLICT (key) DO UPDATE SET value = '5'");
         });
     },
 
@@ -60,9 +69,9 @@ export const roomMethods = {
             .map(m => ({ ...m, snapshot: JSON.parse(m.snapshot), rewards: m.rewards ? JSON.parse(m.rewards) : null }));
     },
 
-    // Running rooms keep the floor time they launched with (phase 4a SD 6.2).
-    roomFloorMs(room){
-        return room.floor_ms || this.floorMs();
+    // Own floor numbers of one member, for phase 2 style views (`me.run`, `runs/claim`).
+    ownFloors(floors, slot){
+        return floors.map(f => ({ floor: f.floor, tilt: f.tilt, win: f.win, boss: f.boss, move: f.move, kill: f.kill, rest: f.rest, endMs: f.endMs, ...f.heroes[slot] }));
     },
 
     roomCfg(room){
@@ -71,8 +80,8 @@ export const roomMethods = {
 
     revealed(room, now){
         if (room.state !== 'running' && room.state !== 'done'){ return 0; }
-        const total = JSON.parse(room.result).floors.length;
-        return Math.min(total, Math.max(0, Math.floor((now - room.start) / this.roomFloorMs(room))));
+        // Each floor is revealed when its own end time has passed (phase 4b SD 7.2).
+        return JSON.parse(room.result).floors.filter(f => f.endMs <= now - room.start).length;
     },
 
     roomView(room, accountId, now){
@@ -82,7 +91,9 @@ export const roomMethods = {
         return {
             id: room.id, code: room.code, diff: room.diff, state: room.state, host: room.host,
             solo: room.muster_end === null,
-            musterEnd: room.muster_end, start: room.start, floorMs: this.roomFloorMs(room),
+            musterEnd: room.muster_end, start: room.start,
+            nextAt: result && revealed < result.floors.length ? room.start + result.floors[revealed].endMs : null,
+            endAt: result ? room.start + result.totalMs : null,
             members: members.map(m => ({ id: m.account_id, name: m.name, cls: m.snapshot.cls, lv: m.snapshot.lv || null, slot: m.slot, me: m.account_id === accountId })),
             revealed, total: result ? result.floors.length : 0,
             floors: result ? result.floors.slice(0, revealed) : [],
@@ -95,7 +106,7 @@ export const roomMethods = {
             WHERE m.account_id = ? AND r.state = 'done' AND m.seen_at IS NULL ORDER BY r.settled_at`, accountId).map(r => {
             const result = JSON.parse(r.result);
             return {
-                id: r.id, diff: r.diff, start: r.start, end: r.settled_at, cleared: result.cleared, floors: result.floors,
+                id: r.id, diff: r.diff, start: r.start, end: r.settled_at, cleared: result.cleared, floors: result.floors, totalMs: result.totalMs,
                 slot: r.my_slot, rewards: JSON.parse(r.my_rewards),
                 members: this.roomMembers(r.id).map(m => ({ name: m.name, cls: m.snapshot.cls, slot: m.slot }))
             };
@@ -108,8 +119,8 @@ export const roomMethods = {
         const v = this.roomView(room, accountId, now);
         const mine = v.members.find(m => m.me);
         return {
-            id: v.id, diff: v.diff, cls: mine.cls, start: v.start, floorMs: v.floorMs, total: v.total, revealed: v.revealed,
-            floors: v.floors.map(f => ({ floor: f.floor, win: f.win, rounds: f.rounds, boss: f.boss, dealt: f.heroes[mine.slot].dealt, taken: f.heroes[mine.slot].taken, hpLeft: f.heroes[mine.slot].hpLeft })),
+            id: v.id, diff: v.diff, cls: mine.cls, start: v.start, nextAt: v.nextAt, endAt: v.endAt, total: v.total, revealed: v.revealed,
+            floors: this.ownFloors(v.floors, mine.slot),
             done: false, cleared: null, rewards: null
         };
     },
@@ -142,9 +153,9 @@ export const roomMethods = {
     launch(room, now){
         const members = this.roomMembers(room.id);
         const seed = parseInt(randomHex(4), 16);
-        const result = simulateParty(members.map(m => m.snapshot), room.diff, seed, this.cfgFor(this.balance.ver));
-        this.sql.exec("UPDATE rooms SET state = 'running', code = NULL, start = ?, seed = ?, result = ?, pushed = 0, balance_ver = ?, floor_ms = ? WHERE id = ?",
-            now, seed, JSON.stringify(result), this.balance.ver, this.floorMs(), room.id);
+        const result = simulateExpedition(members.map(m => m.snapshot), room.diff, seed, this.cfgFor(this.balance.ver), { timeScale: this.testTimeScale() });
+        this.sql.exec("UPDATE rooms SET state = 'running', code = NULL, start = ?, seed = ?, result = ?, pushed = 0, balance_ver = ? WHERE id = ?",
+            now, seed, JSON.stringify(result), this.balance.ver, room.id);
     },
 
     // Pays every member in the same transaction as marking the room done, so a room is paid exactly once.
@@ -153,11 +164,11 @@ export const roomMethods = {
         const members = this.roomMembers(room.id);
         const cfg = this.cfgFor(room.balance_ver);
         const bonus = partyBonus(members.length, cfg);
-        const end = room.start + result.floors.length * this.roomFloorMs(room);
+        const end = room.start + result.totalMs;
         const day = dayKeyTW(end);
         members.forEach(m => {
             const today = this.period(m.account_id, day);
-            const rw = runRewards(result, room.diff, { dailyCoins: today.coins, clearedToday: today.cleared, bonus }, cfg);
+            const rw = runRewards(result, m.slot, room.diff, { dailyCoins: today.coins, clearedToday: today.cleared, bonus }, cfg);
             today.coins += rw.coins;
             if (rw.firstClear){ today.cleared = true; }
             this.savePeriod(m.account_id, today);
@@ -174,7 +185,11 @@ export const roomMethods = {
         const next = [];
         const g = this.row("SELECT MIN(muster_end) AS t FROM rooms WHERE state = 'gathering'");
         if (g && g.t){ next.push(g.t); }
-        this.rows("SELECT start, pushed, floor_ms FROM rooms WHERE state = 'running'").forEach(r => next.push(r.start + (r.pushed + 1) * this.roomFloorMs(r)));
+        this.rows("SELECT start, pushed, result FROM rooms WHERE state = 'running'").forEach(r => {
+            const floors = JSON.parse(r.result).floors;
+            const f = floors[Math.min(r.pushed, floors.length - 1)];
+            next.push(r.start + f.endMs);
+        });
         if (!next.length){ return this.ctx.storage.deleteAlarm(); }
         return this.ctx.storage.setAlarm(Math.max(Math.min(...next), now + 50));
     },
@@ -332,7 +347,7 @@ export const roomMethods = {
         const mine = r.members.find(m => m.slot === r.slot);
         return { body: { ...this.me(id, now), claimed: {
             id: r.id, diff: r.diff, cls: mine.cls, start: r.start, cleared: r.cleared, rewards: r.rewards,
-            floors: r.floors.map(f => ({ floor: f.floor, win: f.win, rounds: f.rounds, boss: f.boss, dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken, hpLeft: f.heroes[r.slot].hpLeft }))
+            totalMs: r.totalMs, floors: this.ownFloors(r.floors, r.slot)
         } } };
     },
 

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { config, STATS } from '../src/dungeon/config.js';
 import { makeRng } from '../src/dungeon/rng.js';
 import * as core from '../src/dungeon/core.js';
+import { simulateExpedition } from '../src/dungeon/combat.js';
 
 const RESET_ENDS = ['mad','bioseed','cataclysm','blackhole','vacuum','ascend','descension','apotheosis','terraform','ai apocalypse','matrix','retired','eden'];
 
@@ -106,22 +107,28 @@ test('UT-STA-1 final stats formula', () => {
     assert.equal(out.int, Math.floor(base.int * 1.05));
 });
 
+// Removes lucky doubling so reward totals are exact.
+function noLuck(r){
+    r.floors.forEach(f => (f.heroes || []).forEach(h => { h.lucky = false; }));
+    return r;
+}
+
 const strong = { cls: 'warrior', stats: { str: 500, con: 500, int: 5, agi: 200, def: 200, eva: 50 }, skills: [] };
 const weak = { cls: 'mage', stats: { str: 1, con: 1, int: 1, agi: 1, def: 0, eva: 0 }, skills: [] };
 
 test('UT-SIM-1 simulation is deterministic', () => {
     const s = { cls: 'ranger', stats: core.classStats('ranger', 8), skills: ['combo'] };
-    assert.deepEqual(core.simulateRun(s, 'normal', 1234), core.simulateRun(s, 'normal', 1234));
+    assert.deepEqual(simulateExpedition([s], 'normal', 1234), simulateExpedition([s], 'normal', 1234));
 });
 
 test('UT-SIM-2 strong hero clears normal', () => {
-    const r = core.simulateRun(strong, 'normal', 1);
+    const r = simulateExpedition([strong], 'normal', 1);
     assert.equal(r.floors.length, 5);
     assert.ok(r.cleared);
 });
 
 test('UT-SIM-3 weak hero fails hell on floor 1', () => {
-    const r = core.simulateRun(weak, 'hell', 1);
+    const r = simulateExpedition([weak], 'hell', 1);
     assert.equal(r.floors.length, 1);
     assert.equal(r.floors[0].win, false);
     assert.equal(r.cleared, false);
@@ -131,7 +138,7 @@ test('UT-SIM-4 simulation does not read global', () => {
     const saved = globalThis.global;
     globalThis.global = undefined;
     try {
-        assert.ok(core.simulateRun(strong, 'hard', 3).floors.length > 0);
+        assert.ok(simulateExpedition([strong], 'hard', 3).floors.length > 0);
     }
     finally {
         globalThis.global = saved;
@@ -139,8 +146,8 @@ test('UT-SIM-4 simulation does not read global', () => {
 });
 
 test('UT-RWD-1 normal full clear', () => {
-    const r = core.simulateRun(strong, 'normal', 1);
-    const rw = core.runRewards(r, 'normal', { clearedToday: true });
+    const r = noLuck(simulateExpedition([strong], 'normal', 1));
+    const rw = core.runRewards(r, 0, 'normal', { clearedToday: true });
     assert.equal(rw.coins, 5 * 10 + 50);
     assert.equal(rw.train, 5);
     assert.equal(rw.proof, 1);
@@ -149,7 +156,7 @@ test('UT-RWD-1 normal full clear', () => {
 
 test('UT-RWD-2 hell failing on floor 3', () => {
     const result = { cleared: false, floors: [{ win: true }, { win: true }, { win: false }] };
-    const rw = core.runRewards(result, 'hell', { clearedToday: true });
+    const rw = core.runRewards(result, 0, 'hell', { clearedToday: true });
     assert.equal(rw.coins, 2 * 10 * 4);
     assert.equal(rw.train, 8);
     assert.equal(rw.arcane, 2);
@@ -158,15 +165,15 @@ test('UT-RWD-2 hell failing on floor 3', () => {
 
 test('UT-RWD-3 daily coin cap, materials unaffected', () => {
     const result = { cleared: false, floors: [{ win: true }, { win: true }, { win: true }, { win: true }, { win: false }] };
-    const rw = core.runRewards(result, 'hard', { dailyCoins: 480, clearedToday: true });
+    const rw = core.runRewards(result, 0, 'hard', { dailyCoins: 480, clearedToday: true });
     assert.equal(rw.coins, 20);
     assert.equal(rw.train, 8);
 });
 
 test('UT-RWD-4 first clear of the day bonus', () => {
-    const r = core.simulateRun(strong, 'normal', 1);
-    assert.equal(core.runRewards(r, 'normal', { clearedToday: false }).coins, 200);
-    assert.equal(core.runRewards(r, 'normal', { clearedToday: true }).coins, 100);
+    const r = noLuck(simulateExpedition([strong], 'normal', 1));
+    assert.equal(core.runRewards(r, 0, 'normal', { clearedToday: false }).coins, 200);
+    assert.equal(core.runRewards(r, 0, 'normal', { clearedToday: true }).coins, 100);
 });
 
 test('UT-CFG-1 every reset has a tier', () => {

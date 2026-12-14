@@ -3,7 +3,7 @@
 import { config, STATS } from './config.js';
 
 export const NAMES = {
-    str: '力量', con: '體質', int: '智力', agi: '敏捷', def: '防禦', eva: '閃避',
+    str: '力量', con: '體質', int: '智力', agi: '敏捷', def: '防禦', eva: '運氣',
     warrior: '戰士', mage: '法師', ranger: '遊俠', guard: '守衛', berserker: '狂戰士', knight: '騎士',
     elementalist: '元素使', priest: '祭司', assassin: '刺客', archer: '弓箭手', paladin: '聖騎士', bastion: '堡壘',
     smash: '重擊', taunt: '挑釁', fireball: '火球', heal: '治療', combo: '連擊', dodge: '閃身', block: '格擋',
@@ -15,13 +15,16 @@ export const NAMES = {
     apotheosis: '神化', matrix: '矩陣', retired: '退休', eden: '伊甸',
     giant: '巨人', carnivore: '肉食', heat: '炎熱', demonic: '惡魔', herbivore: '草食', omnivore: '雜食', plant: '植物',
     polar: '極地', fey: '妖精', angelic: '天使', synthetic: '合成', eldritch: '異界', avian: '鳥類', insectoid: '昆蟲',
-    reptilian: '爬蟲', fungi: '真菌', sand: '沙', small: '小型', aquatic: '水生'
+    reptilian: '爬蟲', fungi: '真菌', sand: '沙', small: '小型', aquatic: '水生',
+    thick: '厚血', fierce: '高攻', maze: '迷宮'
 };
 
 export const GROUPS = [
     { id: 'shop', label: '商店', paths: ['shop.**'] },
     { id: 'rewards', label: '獎勵與加速卡', paths: ['rewards.**', 'cards.**', 'cardPoolMax'] },
     { id: 'monster', label: '怪物與副本', paths: ['dungeon.**'] },
+    { id: 'combat', label: '戰鬥', paths: ['combat.**'] },
+    { id: 'tilts', label: '層傾向', paths: ['tilts.**', 'tiltPool.**'] },
     { id: 'party', label: '組隊', paths: ['party.**'] },
     { id: 'hero', label: '英雄等級', paths: ['unlockCost', 'resets.**', 'tierExp.**', 'exp.**', 'caps.**', 'capBreak.**'] },
     { id: 'class', label: '職業', paths: ['classBase', 'classMaxLevel', 'trainCost.**', 'promote.**', 'classes.**', 'skillLevels.**', 'skillCost.**'] },
@@ -32,7 +35,9 @@ export const GROUPS = [
 // Technical values that are not balance (SD 4.1).
 export const EXCLUDE = [
     'server.**', 'party.codeChars', 'party.codeLength', 'party.joinFailsPerMinute', 'party.ticketMs', 'party.keepDays',
-    'classes.*.base', 'dungeon.historyMax'
+    'classes.*.base', 'dungeon.historyMax',
+    // Phase 4b: unused by the time-based combat model (heal and protect trigger when a hero would fall).
+    'skills.*.hpBelow', 'skills.*.once'
 ];
 
 // String fields that may be changed, with their options.
@@ -64,13 +69,41 @@ export const FIELDS = {
     'cardPoolMax': { label: '加速池上限', unit: '分鐘', scale: CARD_MIN, int: true, min: 1 },
     // dungeon
     'dungeon.floors': { label: '副本層數（最後一層是首領）', unit: '層', int: true, min: 1, max: 10 },
-    'dungeon.floorMs': { label: '每層時間', unit: '分鐘', scale: MIN, int: true, min: 1000, max: 3600000 },
-    'dungeon.maxRounds': { label: '每層回合上限（超過算失敗）', unit: '回合', int: true, min: 1, max: 1000 },
-    'dungeon.floorHeal': { label: '每過一層回復（最大血量比例）', max: 1 },
     'dungeon.difficulty.*': { label: '{1}怪物倍率', min: 0.01, max: 1000 },
-    'dungeon.monster.*': { label: '怪物基礎{1}' },
-    'dungeon.floorGrowth': { label: '每層怪物成長（比例）', max: 10 },
+    'dungeon.floorGrowth': { label: '每層怪物成長（比例，複利）', max: 10 },
     'dungeon.bossHp': { label: '首領血量倍率', min: 0.01, max: 1000 },
+    // combat (phase 4b); times are sim seconds, real time = sim seconds × timeScale
+    'combat.kAtk': { label: '攻擊係數（輸出 = 係數 × 力量或智力 × …）', min: 0.01, max: 1000 },
+    'combat.apsPerAgi': { label: '每點敏捷增加的攻速', max: 1 },
+    'combat.hpBase': { label: '英雄基礎血量', min: 1 },
+    'combat.hpPerCon': { label: '每點體質的血量', max: 1000 },
+    'combat.defK': { label: '減傷常數（防禦 ÷ (防禦 + 常數)）', min: 1 },
+    'combat.defCap': { label: '減傷上限（比例）', max: 0.95 },
+    'combat.evaK': { label: '閃避常數（敏捷 ÷ (敏捷 + 常數)）', min: 1 },
+    'combat.evaCap': { label: '閃避上限（比例）', max: 0.95 },
+    'combat.critK': { label: '爆擊常數（運氣 ÷ (運氣 + 常數)）', min: 1 },
+    'combat.critCap': { label: '爆擊機率上限（比例）', max: 1 },
+    'combat.critMult': { label: '爆擊傷害倍率', min: 1, max: 10 },
+    'combat.monsterHp': { label: '每層怪物基礎總血量', min: 1 },
+    'combat.monsterDps': { label: '怪物基礎每秒傷害' },
+    'combat.packs': { label: '一般層的怪物波數', unit: '波', int: true, min: 1, max: 10 },
+    'combat.moveBase': { label: '每層基礎路程', unit: '模擬秒' },
+    'combat.movePerAgi': { label: '每點平均敏捷增加的移動速度', max: 1 },
+    'combat.restPct': { label: '休息時每秒回血（最大血量比例）', min: 0.0001, max: 1 },
+    'combat.healRest': { label: '隊伍有治療或祝福時的回血倍率', min: 1, max: 10 },
+    'combat.tauntShare': { label: '坦克（挑釁）承受的傷害比例', max: 1 },
+    'combat.revivePct': { label: '倒下的英雄下一層回來的血量（比例）', min: 0.01, max: 1 },
+    'combat.blessingCut': { label: '祝福：全隊受到的傷害減少（比例）', max: 1 },
+    'combat.variance': { label: '每波怪物浮動（±比例）', max: 0.9 },
+    'combat.doubleBase': { label: '每層獎勵加倍的基礎機率', max: 1 },
+    'combat.doublePerLuck': { label: '每點運氣增加的加倍機率（相對值）', max: 1 },
+    'combat.doubleCap': { label: '獎勵加倍機率上限', max: 1 },
+    'combat.timeScale': { label: '時間倍率（1 模擬秒 = 幾真實秒）', min: 0.01, max: 100 },
+    'combat.runLimitMs': { label: '單次副本時間上限', unit: '分鐘', scale: MIN, int: true, min: 60000, max: 86400000 },
+    'tilts.*.hp': { label: '{1}層：怪物血量倍率', min: 0.01, max: 100 },
+    'tilts.*.dmg': { label: '{1}層：怪物傷害倍率', max: 100 },
+    'tilts.*.len': { label: '{1}層：路程倍率', max: 100 },
+    'tiltPool.*': { label: '{1}層出現的權重（0 = 不出現）', max: 1000 },
     // party
     'party.maxMembers': { label: '房間人數上限', unit: '人', int: true, min: 1, max: 4 },
     'party.musterMs': { label: '集結時間', unit: '分鐘', scale: MIN, int: true, min: 1000, max: 86400000 },
@@ -99,7 +132,7 @@ export const FIELDS = {
     'skillLevels.*': { label: '第 {1} 個技能（從 0 起算）所需職業等級', int: true, min: 1 },
     'skillCost.*': { label: '第 {1} 個技能（從 0 起算）所需奧術粉塵', int: true },
     // skills
-    'skills.*.every': { label: '{1}：每幾回合發動', unit: '回合', int: true, min: 1, max: 100 },
+    'skills.*.every': { label: '{1}：週期（輸出 × (1 + (次數 × 倍率 − 1) ÷ 週期)）', int: true, min: 1, max: 100 },
     'skills.*.mult': { label: '{1}：傷害倍率', max: 100 },
     'skills.*.hits': { label: '{1}：攻擊次數', int: true, min: 1, max: 20 },
     'skills.*.dmgTaken': { label: '{1}：受到傷害倍率', max: 10 },
@@ -109,8 +142,8 @@ export const FIELDS = {
     'skills.*.evaMult': { label: '{1}：閃避倍率', max: 10 },
     'skills.*.shield': { label: '{1}：護盾（最大血量比例）', max: 10 },
     'skills.*.atkMult': { label: '{1}：攻擊倍率', max: 100 },
-    'skills.*.regen': { label: '{1}：每回合回血（最大血量比例）', max: 1 },
-    'skills.*.first': { label: '{1}：前幾回合雙倍傷害', unit: '回合', int: true, max: 100 },
+    'skills.*.regen': { label: '{1}：有此值即視為祝福（效果見戰鬥分類）', max: 1 },
+    'skills.*.first': { label: '{1}：每波開頭雙倍輸出的時間', unit: '模擬秒', max: 100 },
     // relics and achievements
     'rarity.*.affixes': { label: '{1} 星遺物詞條數', int: true, max: 20 },
     'rarity.*.range.0': { label: '{1} 星遺物詞條最小值', int: true },

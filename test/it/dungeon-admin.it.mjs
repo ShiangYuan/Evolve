@@ -326,6 +326,32 @@ await step('IT-ADM-8 the simulator compares saved and edited side by side', asyn
     await admin.click('nav.tabs [data-tab="balance"]');
 }, admin);
 
+await step('IT-CMB-7 the simulator shows time, rewards per hour and floor times', async () => {
+    await admin.click('nav.tabs [data-tab="sim"]');
+    await admin.click('[data-preset="vets"]');
+    await admin.click('.sim-form .run');
+    await admin.waitForSelector('.sim-result', { timeout: 15000 });
+    const text = await admin.innerText('.sim-result');
+    ['平均副本時間', '每小時獎勵', '每人平均加倍層數', '每層時間', '隊伍角色'].forEach(l => assert.match(text, new RegExp(l)));
+    assert.match(text, /坦克/);
+    await admin.screenshot({ path: path.join(OUT, 'admin-sim-4b.png'), fullPage: true });
+    await admin.click('nav.tabs [data-tab="balance"]');
+}, admin);
+
+await step('IT-CMB-8 the balance table has combat and floor tilt groups, no floor time', async () => {
+    await admin.fill('input.search', '');
+    const groupsText = await admin.innerText('nav.groups');
+    assert.match(groupsText, /戰鬥/);
+    assert.match(groupsText, /層傾向/);
+    await admin.click('nav.groups button:has-text("戰鬥")');
+    await admin.waitForSelector('[data-path="combat.timeScale"]');
+    await admin.screenshot({ path: path.join(OUT, 'admin-combat.png'), fullPage: true });
+    await admin.fill('input.search', '每層時間');
+    await admin.waitForTimeout(300);
+    assert.equal(await admin.$$eval('[data-path="dungeon.floorMs"]', e => e.length), 0);
+    await admin.fill('input.search', '');
+}, admin);
+
 await step('IT-ADM-10 export then import gives the same draft', async () => {
     await admin.click('nav.tabs [data-tab="balance"]');
     const [dl] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('.savebar button:has-text("匯出")')]);

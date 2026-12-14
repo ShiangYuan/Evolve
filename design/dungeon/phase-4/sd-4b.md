@@ -204,7 +204,7 @@ export function runRewards(result, slot, diff, { dailyCoins, clearedToday, bonus
 
 ### 7.4 測試用時間
 
-本機整合測試用 `TEST_TIME_SCALE`（只在 `TEST_MODE=1` 時生效）覆寫 `combat.timeScale`，例如 0.05 讓一層只要 1 到 2 秒。原本的 `TEST_FLOOR_MS` 刪除。
+本機整合測試用 `TEST_TIME_SCALE`（只在 `TEST_MODE=1` 時生效）覆寫 `combat.timeScale`，例如 0.2 讓一層只要 5 到 30 秒。原本的 `TEST_FLOOR_MS` 刪除。
 
 ## 8. 模擬器（`sim.js` 與管理網頁）
 

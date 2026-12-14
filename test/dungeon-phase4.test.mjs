@@ -3,7 +3,8 @@ import { test } from './harness.mjs';
 import assert from 'node:assert/strict';
 import { config } from '../src/dungeon/config.js';
 import { DEFAULTS, listFields, validate, merge, diff, applyBalance, compact, fromFull, defaultsHash } from '../src/dungeon/balance.js';
-import { simulateParty, partyMonster, makeRelic, classStats } from '../src/dungeon/core.js';
+import { makeRelic, classStats } from '../src/dungeon/core.js';
+import { simulateExpedition, floorMonster } from '../src/dungeon/combat.js';
 import { runSim, simHero, PRESETS } from '../src/dungeon/sim.js';
 
 function restore(){
@@ -90,19 +91,19 @@ test('UT-BAL-8 applyBalance writes in place and resets earlier overrides', () =>
 });
 
 test('UT-BAL-9 scaled fields convert between minutes and stored values', () => {
-    const f = listFields().find(x => x.path === 'dungeon.floorMs');
-    assert.equal(f.def / f.scale, 2);
-    assert.equal(2 * f.scale, 120000);
+    const f = listFields().find(x => x.path === 'combat.runLimitMs');
+    assert.equal(f.def / f.scale, 30);
+    assert.equal(30 * f.scale, 1800000);
     assert.equal(f.unit, '分鐘');
 });
 
 test('UT-BAL-10 passing cfg equals applying the balance', () => {
-    const o = { 'dungeon.difficulty.hard': 2.6, 'skills.smash.mult': 2.5, 'party.hpPerMember': 0.7, 'dungeon.floorHeal': 0.4 };
+    const o = { 'dungeon.difficulty.hard': 2.6, 'skills.smash.mult': 2.5, 'party.hpPerMember': 0.7, 'combat.restPct': 0.04 };
     const snaps = [{ cls: 'knight', stats: classStats('knight', 15), skills: ['smash', 'taunt'] }, { cls: 'priest', stats: classStats('priest', 12), skills: ['heal', 'blessing'] }];
     for (let seed = 1; seed <= 30; seed++){
-        const viaCfg = simulateParty(snaps, 'hard', seed, merge(o));
+        const viaCfg = simulateExpedition(snaps, 'hard', seed, merge(o));
         applyBalance(o, 1);
-        const viaApply = simulateParty(snaps, 'hard', seed);
+        const viaApply = simulateExpedition(snaps, 'hard', seed);
         restore();
         assert.deepEqual(viaCfg, viaApply);
     }
@@ -151,7 +152,7 @@ test('UT-SIM-4 summary fields are in range', () => {
     [s.clearRate, ...s.floorWinRate].forEach(r => assert.ok(r >= 0 && r <= 1));
     assert.equal(s.floorWinRate.length, config.dungeon.floors);
     assert.ok(s.avgFloors >= 0 && s.avgFloors <= config.dungeon.floors);
-    assert.ok(s.avgRounds > 0);
+    assert.ok(s.avgMinutes > 0);
     ['coins', 'train', 'arcane', 'proof'].forEach(k => assert.ok(s.rewards[k] >= 0));
     const h = simHero({ cls: 'knight', lv: 20, relic: 10, ach: 10 }, merge({}));
     assert.deepEqual(h.skills, ['smash', 'taunt']);
@@ -166,10 +167,11 @@ test('UT-SIM-5 200 four-hero fights take under a second', () => {
 
 test('UT-MIX-1 monsters depend only on floor, difficulty and party size', () => {
     for (let f = 1; f <= config.dungeon.floors; f++){
-        const a = partyMonster(f, 'hard', 2);
-        const b = partyMonster(f, 'hard', 2);
+        const a = floorMonster(f, 'hard', 2);
+        const b = floorMonster(f, 'hard', 2);
         assert.deepEqual(a, b);
-        assert.equal(partyMonster(f, 'hard', 3).maxHp, Math.round(partyMonster(f, 'hard', 1).maxHp * 3));
+        assert.ok(Math.abs(floorMonster(f, 'hard', 3).hp - floorMonster(f, 'hard', 1).hp * 3) < 1e-6);
+        assert.equal(floorMonster(f, 'hard', 3).dps, floorMonster(f, 'hard', 1).dps);
     }
 });
 
@@ -178,5 +180,5 @@ test('UT-MIX-2 a rookie slows a veteran down compared with two veterans', () => 
     const vet = PRESETS.veteran.heroes[0];
     const mixed = runSim(input([{ cls: 'warrior', lv: 5, relic: 0, ach: 0 }, vet], 'normal'), cfg);
     const vets = runSim(input([vet, { ...vet }], 'normal'), cfg);
-    assert.ok(mixed.avgRounds > vets.avgRounds, `${mixed.avgRounds} > ${vets.avgRounds}`);
+    assert.ok(mixed.avgMinutes > vets.avgMinutes, `${mixed.avgMinutes} > ${vets.avgMinutes}`);
 });

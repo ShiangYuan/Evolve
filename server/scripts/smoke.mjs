@@ -92,6 +92,11 @@ if (pushed){
 const started = await call('POST', '/v1/rooms/start', { auth, body: {} });
 assert.equal(started.body.room.state, 'running');
 console.log('ok   room started');
+// Phase 4b: each floor has its own end time.
+assert.ok(started.body.room.nextAt > started.body.room.start, 'room.nextAt');
+assert.ok(started.body.room.endAt >= started.body.room.nextAt, 'room.endAt');
+assert.equal(started.body.room.floorMs, undefined);
+console.log(`ok   phase 4b timing: first floor in ${Math.round((started.body.room.nextAt - started.body.room.start) / 1000)} s, all in ${Math.round((started.body.room.endAt - started.body.room.start) / 60000)} min`);
 
 if (KEY){
     assert.equal((await call('POST', `/admin/rooms/${room.id}/disband`, { admin: KEY, body: {} })).status, 200);

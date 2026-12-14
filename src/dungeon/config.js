@@ -85,15 +85,36 @@ export const config = {
 
     dungeon: {
         floors: 5,
-        floorMs: 120000,
-        maxRounds: 30,
-        floorHeal: 0.2,
         difficulty: { normal: 1, hard: 2, hell: 4 },
-        monster: { str: 8, con: 6, int: 0, agi: 6, def: 4, eva: 4, dmg: 'phys' },
         floorGrowth: 0.15,
         bossHp: 3,
         historyMax: 10
     },
+    // Phase 4b combat model (SD 4b section 4). Times are sim seconds unless named Ms.
+    combat: {
+        kAtk: 2, apsPerAgi: 0.005,
+        hpBase: 50, hpPerCon: 10,
+        defK: 100, defCap: 0.75,
+        evaK: 150, evaCap: 0.5,
+        critK: 200, critCap: 0.5, critMult: 1.5,
+        monsterHp: 2000, monsterDps: 15,
+        packs: 3,
+        moveBase: 20, movePerAgi: 0.01,
+        restPct: 0.02, healRest: 2,
+        tauntShare: 0.7, revivePct: 0.2,
+        blessingCut: 0.2,
+        variance: 0.1,
+        doubleBase: 0.1, doublePerLuck: 0.01, doubleCap: 0.5,
+        timeScale: 4,
+        runLimitMs: 30 * 60 * 1000
+    },
+    tilts: {
+        normal: { hp: 1, dmg: 1, len: 1 },
+        thick: { hp: 1.6, dmg: 0.7, len: 1 },
+        fierce: { hp: 0.7, dmg: 1.6, len: 1 },
+        maze: { hp: 1, dmg: 1, len: 2 }
+    },
+    tiltPool: { normal: 1, thick: 1, fierce: 1, maze: 1 },
     rewards: {
         floorCoins: 10, floorTrain: 1, arcaneFrom: 'hard',
         bossCoins: 50, bossProof: 1,

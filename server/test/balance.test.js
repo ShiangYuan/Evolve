@@ -169,27 +169,26 @@ describe('balance in play', () => {
         expect(before.arcane - after.arcane).toBe(4);
     });
 
-    it('SV-BAL-9 a launched room keeps its version and floor time', async () => {
+    it('SV-BAL-9 a launched room keeps its version and time scale', async () => {
         const t = T0 + 3600000;
         const p = await player();
         const run = await call('POST', '/v1/runs', { auth: p, body: { reqId: rid(), diff: 'normal', snapshot: hero() }, now: t });
         expect(run.status).toBe(200);
-        const floor = config.dungeon.floorMs;
         let result;
         await runInDurableObject(stub(), (inst) => {
             const r = inst.sql.exec('SELECT * FROM rooms WHERE host = ?', p.id).toArray()[0];
             result = JSON.parse(r.result);
-            expect(r.floor_ms).toBe(floor);
             expect(r.balance_ver).toBe(inst.balance.ver);
         });
-        await save({ 'rewards.floorCoins': 1000, 'rewards.dailyCap': 100000, 'dungeon.floorMs': floor * 10 }, 'mid-run');
-        const end = t + result.floors.length * floor;
-        let m = await call('GET', '/v1/me', { auth: p, now: t + floor + 10 });
+        const scale = config.combat.timeScale;
+        await save({ 'rewards.floorCoins': 1000, 'rewards.dailyCap': 100000, 'combat.timeScale': scale * 10 }, 'mid-run');
+        const end = t + result.totalMs;
+        let m = await call('GET', '/v1/me', { auth: p, now: t + result.floors[0].endMs });
         expect(m.body.room.revealed).toBe(1);
-        expect(m.body.room.floorMs).toBe(floor);
+        expect(m.body.room.endAt).toBe(end);
         m = await call('GET', '/v1/me', { auth: p, now: end + 10 });
         expect(m.body.results).toHaveLength(1);
-        const expected = runRewards(result, 'normal', {}, merge({}));
+        const expected = runRewards(result, 0, 'normal', {}, merge({}));
         expect(m.body.results[0].rewards.coins).toBe(expected.coins);
         // A run that starts now uses the new numbers.
         await call('POST', '/v1/results/seen', { auth: p, body: { ids: [m.body.results[0].id] }, now: end + 20 });
@@ -197,7 +196,8 @@ describe('balance in play', () => {
         await call('POST', '/v1/runs', { auth: p2, body: { reqId: rid(), diff: 'normal', snapshot: hero() }, now: end });
         await runInDurableObject(stub(), (inst) => {
             const r = inst.sql.exec('SELECT * FROM rooms WHERE host = ?', p2.id).toArray()[0];
-            expect(r.floor_ms).toBe(floor * 10);
+            const f = JSON.parse(r.result).floors[0];
+            expect(Math.abs(f.endMs / ((f.move + f.kill + f.rest) * scale * 10 * 1000) - 1)).toBeLessThan(0.02);
             expect(r.balance_ver).toBe(inst.balance.ver);
         });
     });
@@ -266,9 +266,7 @@ describe('balance in play', () => {
             expect(cols).toEqual(expect.arrayContaining(['balance_ver', 'floor_ms']));
             expect(inst.setting('schema_version', 0)).toBe(4);
             // An old room without the new columns settles with the defaults.
-            const room = { id: 'r_old', balance_ver: 0, floor_ms: null, start: T0, result: JSON.stringify({ floors: [{ floor: 1, win: true }], cleared: false }) };
-            expect(inst.roomFloorMs(room)).toBe(inst.floorMs());
-            expect(inst.cfgFor(room.balance_ver).rewards.dailyCap).toBe(500);
+            expect(inst.cfgFor(0).rewards.dailyCap).toBe(500);
         });
     });
 

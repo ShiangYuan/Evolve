@@ -1,7 +1,7 @@
 // Integration test for phase 3 party rooms (phase 3 test plan section 2.3).
 // Runs the built game in headless Chromium against a local dungeon server (wrangler dev).
 //
-//   cd server && npm run dev   # .dev.vars: ADMIN_KEY=dev-admin, TEST_MODE=1, TEST_FLOOR_MS=3000, TEST_MUSTER_MS=20000
+//   cd server && npm run dev   # .dev.vars: ADMIN_KEY=dev-admin, TEST_MODE=1, TEST_TIME_SCALE=0.2, TEST_MUSTER_MS=20000
 //   npm run build && node test/it/dungeon-party.it.mjs
 //
 // Options (environment variables):
@@ -246,10 +246,22 @@ await step('IT-PTY-2 early start: everyone sees the same floors as they are reve
     await A.page.screenshot({ path: path.join(OUT, 'party-running-zh.png') });
 });
 
+await step('IT-CMB-2/4/6 floor heads show tilt and three times; countdown and reload work', async () => {
+    const head = await A.page.innerText('#mTabDungeon .dungeonRunning .dungeonFloor p >> nth=0');
+    assert.match(head, /第 1 層（(普通|厚血|高攻|迷宮)）(通過 · 移動 \d+:\d\d、擊殺 \d+:\d\d、休息 \d+:\d\d|失敗)/);
+    assert.match(await A.page.innerText('#mTabDungeon .dungeonRunning'), /預計 \d+:\d\d 後打完/);
+    const before = await C.page.$$eval('#mTabDungeon .dungeonRunning .dungeonFloor', e => e.length);
+    await C.page.reload();
+    await ready(C.page);
+    await openDungeon(C.page, 3);
+    await C.page.waitForSelector('#mTabDungeon .dungeonRunning .dungeonFloor', { timeout: 15000 });
+    assert.ok(await C.page.$$eval('#mTabDungeon .dungeonRunning .dungeonFloor', e => e.length) >= before);
+});
+
 await step('IT-PTY-4 everyone closes the game: the server still pays', async () => {
     const before = await wallet(A.account.id);
     for (const p of [A, B, C]){ await p.page.close(); }
-    const end = Date.now() + 40000;
+    const end = Date.now() + 120000;   // the 30-minute run limit is 90 s at TEST_TIME_SCALE=0.2
     let rooms;
     do {
         await new Promise(r => setTimeout(r, 2000));
@@ -268,10 +280,14 @@ await step('IT-PTY-3 coming back shows the result and the paid amount', async ()
     const text = await B.page.innerText('#mTabDungeon .dungeonResult');
     assert.match(text, /paid automatically/);
     assert.match(text, /\+20%/);
+    assert.match(text, /\d+:\d\d in total/);
+    assert.match(text, /Floor 1 \((normal|thick-skinned|fierce|maze)\)/);
     await B.page.click('#mTabDungeon .dungeonSeen');
     await B.page.waitForSelector('#mTabDungeon .dungeonResult', { state: 'detached', timeout: 10000 });
     const s = await waitSave(B.page, x => x.dungeon.history.length === 1);
     assert.equal(s.dungeon.history[0].party.length, 3);
+    assert.ok(s.dungeon.history[0].totalMs > 0);
+    assert.match(await B.page.innerText('#mTabDungeon #dungeonRun'), /in total/);
     A.page = await newPage(SERVER, { context: A.context });
     await openDungeon(A.page, 3);
     await A.page.waitForSelector('#mTabDungeon .dungeonResult', { timeout: 15000 });
@@ -306,6 +322,15 @@ await step('IT-PTY-6 a fifth player cannot join a full room', async () => {
     await F.page.screenshot({ path: path.join(OUT, 'party-full-en.png') });
     await A.page.click('#mTabDungeon .dungeonLeave');
     await B.page.waitForSelector('#mTabDungeon .dungeonLobby', { timeout: 15000 });
+});
+
+await step('IT-CMB-1 the hero page says luck, not evasion', async () => {
+    await openDungeon(A.page, 0);
+    const text = await A.page.innerText('#mTabDungeon');
+    assert.match(text, /運氣/);
+    assert.match(text, /爆擊、獎勵加倍/);
+    assert.doesNotMatch(text, /閃避/);
+    await A.page.screenshot({ path: path.join(OUT, 'hero-luck-zh.png') });
 });
 
 await step('IT-PTY-9 lobby screenshot (zh-TW)', async () => {
