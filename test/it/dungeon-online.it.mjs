@@ -291,6 +291,99 @@ await step('IT-ON-5 a server failure shows the offline banner, retry recovers', 
     await page.waitForSelector('#mTabDungeon .dungeonOffline', { state: 'detached', timeout: 15000 });
 });
 
+// ---- phase 4c ----
+
+await step('IT-THM-1/2 pick the forge, it is remembered, the run shows it', async () => {
+    await openDungeon(page, 3);
+    await page.waitForSelector('#mTabDungeon .dungeonLobby');
+    await page.check('#mTabDungeon input[name=dungeonTheme][value=forge]');
+    await page.reload();
+    await ready(page);
+    await openDungeon(page, 3);
+    assert.ok(await page.isChecked('#mTabDungeon input[name=dungeonTheme][value=forge]'), 'theme remembered');
+    await page.screenshot({ path: path.join(OUT, 'lobby-themes-en.png') });
+    await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart >> nth=0');
+    await page.waitForSelector('#mTabDungeon .dungeonRunning', { timeout: 10000 });
+    assert.match(await page.innerText('#mTabDungeon .dungeonRunning'), /Forge pit/);
+    await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonResult', { timeout: 120000 });
+    const text = await page.innerText('#mTabDungeon .dungeonResult');
+    assert.match(text, /Forge pit/);
+    if (/Floor 5/.test(text)){ assert.match(text, /Lava Lord · \d+ lava eruptions/); }
+    await page.click('#mTabDungeon #dungeonRun .dungeonSeen');
+    const s = await waitSave(page, x => x.dungeon.history.length === 2, 15000);
+    assert.equal(s.dungeon.history[0].theme, 'forge');
+});
+
+await step('IT-ROT-1 the shop has permanent and weekly sections', async () => {
+    await openDungeon(page, 4);
+    await page.waitForSelector('#mTabDungeon .dungeonWeekItem');
+    assert.equal(await page.$$eval('#mTabDungeon .dungeonWeekItem', e => e.length), 3);
+    const text = await page.innerText('#mTabDungeon #dungeonShop');
+    assert.match(text, /Always available/);
+    assert.match(text, /This week \(next rotation: /);
+});
+
+await step('IT-ROT-2 buy and claim a class manual and a reroll ticket', async () => {
+    const now = Date.now();
+    const tw = new Date(now + 8 * 3600000);
+    const { weekKey } = await import('../../src/dungeon/core.js');
+    const wk = weekKey(new Date(tw.getUTCFullYear(), tw.getUTCMonth(), tw.getUTCDate()));
+    await adminApi('PUT', `/admin/rotation/${wk}`, { items: ['class_book', 'relic_reroll', 'arcane_pack'] });
+    await adminApi('POST', `/admin/accounts/${account.id}/grant`, { coins: 2000, note: 'it 4c' });
+    await page.reload();
+    await ready(page);
+    await openDungeon(page, 4);
+    await page.waitForSelector('#mTabDungeon .dungeonWeekItem');
+    await page.locator('#mTabDungeon .dungeonWeekItem', { hasText: 'Class manual' }).locator('.button').click();
+    await page.waitForSelector('#mTabDungeon #dungeonShop .dungeonPending', { timeout: 10000 });
+    await page.locator('#mTabDungeon .dungeonWeekItem', { hasText: 'Relic reroll ticket' }).locator('.button').click();
+    await page.waitForFunction(() => document.querySelectorAll('#mTabDungeon #dungeonShop .dungeonPending').length === 2, null, { timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, 'shop-week-en.png') });
+    await page.click('#mTabDungeon #dungeonShop .dungeonClaimAll');
+    const s = await waitSave(page, x => (x.dungeon.tickets || []).length === 2, 10000);
+    assert.deepEqual(s.dungeon.tickets.map(t => t.kind).sort(), ['class_book', 'relic_reroll']);
+});
+
+await step('IT-ROT-3 a class manual raises the ranger without switching', async () => {
+    await openDungeon(page, 1);
+    await page.waitForSelector('#mTabDungeon .dungeonUseBook');
+    assert.match(await page.innerText('#mTabDungeon .dungeonBooks'), /Class manuals × 1/);
+    const before = (await readSave(page)).dungeon.hero;
+    await page.locator('#mTabDungeon #dungeonClass .dungeonClass', { hasText: 'Ranger' }).locator('.dungeonUseBook').click();
+    const s = await waitSave(page, x => x.dungeon.hero.classes.ranger.lv === before.classes.ranger.lv + 1, 20000);
+    assert.equal(s.dungeon.hero.cls, before.cls);
+    assert.equal(s.dungeon.tickets.filter(t => t.kind === 'class_book').length, 0);
+});
+
+await step('IT-ROT-4 a reroll ticket rerolls a relic, fixed by the ticket', async () => {
+    const { rerollRelic } = await import('../../src/dungeon/core.js');
+    const { hashSeed } = await import('../../src/dungeon/rng.js');
+    const relic = { id: 1, race: 'human', genus: 'humanoid', rarity: 3, affixes: [{ s: 'str', v: 4 }, { s: 'agi', v: 4 }, { s: 'eva', v: 4 }], t: 0 };
+    await editSave(page, s => { s.dungeon.relics = [relic]; s.dungeon.nextRelicId = 2; });
+    const ticket = (await readSave(page)).dungeon.tickets.find(t => t.kind === 'relic_reroll');
+    const want = rerollRelic(relic, hashSeed(ticket.id, 1)).affixes;
+    await openDungeon(page, 2);
+    page.once('dialog', d => d.accept());
+    await page.click('#mTabDungeon .dungeonReroll');
+    const s = await waitSave(page, x => x.dungeon.tickets.length === 0, 20000);
+    assert.deepEqual(s.dungeon.relics[0].affixes, want);
+    assert.match(await page.innerText('#mTabDungeon #dungeonRelics'), /Rerolled:/);
+    await page.screenshot({ path: path.join(OUT, 'relic-reroll-en.png') });
+});
+
+await step('IT-CLS-1 a level 20 hero promotes a ranger to bard', async () => {
+    await adminApi('POST', `/admin/accounts/${account.id}/grant`, { proof: 1, note: 'it 4c' });
+    await editSave(page, s => { s.dungeon.hero.level = 20; s.dungeon.hero.classes.ranger.lv = 10; });
+    await openDungeon(page, 1);
+    const row = page.locator('#mTabDungeon #dungeonClass .dungeonClass', { hasText: 'Bard' });
+    await row.locator('.button').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('#mTabDungeon #dungeonClass .dungeonClass')].some(d => /Bard/.test(d.innerText) && !d.querySelector('.button').disabled), null, { timeout: 15000 });
+    await row.locator('.button').click();
+    const s = await waitSave(page, x => !!x.dungeon.hero.classes.bard, 15000);
+    assert.equal(s.dungeon.hero.classes.bard.lv, 1);
+    assert.match(await page.innerText('#mTabDungeon #dungeonClass'), /War song/);
+});
+
 await step('IT-ON-11 a phase 1 save gets an account and imports its coins once', async () => {
     const p1 = await newPage();
     shotPage = p1;

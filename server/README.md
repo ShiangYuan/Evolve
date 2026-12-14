@@ -45,4 +45,10 @@ DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs balance restore 3 note=�
 - 欄位的中文說明、單位與範圍在 `src/dungeon/balance-meta.js`。新增欄位不寫說明也會出現在表單上。
 - 本機：`npm run dev`，開 `http://127.0.0.1:8787/admin.html`，金鑰是 `.dev.vars` 的 `ADMIN_KEY`。整合測試：`node test/it/dungeon-admin.it.mjs`。
 
+### 地城主題與每週輪替商店（階段 4c）
+
+- `POST /v1/runs`、`POST /v1/rooms` 可帶 `theme`（`random`、`colossus`、`forge`），房間主題由房主決定。
+- 本週商品由週數決定（`weekRotation`），第一次有人看商店時寫進 `rotation_pins` 固定下來。管理網頁「輪替商店」頁籤，或 `GET /admin/rotation`、`PUT /admin/rotation/<週>` `{ items: [...] }`、`DELETE /admin/rotation/<週>` 可以指定或取消某週的商品。
+- 職業經驗書、遺物重骰券跟加速卡一樣是「待領取」物品，領取後在遊戲存檔的 `dungeon.tickets` 使用。
+
 `ADMIN_KEY` 只存在 Worker 密鑰與管理者手上，不進 repo。

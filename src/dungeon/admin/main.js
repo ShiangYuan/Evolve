@@ -6,6 +6,7 @@ import { balanceTab } from './balance-tab.js';
 import { simTab } from './sim-tab.js';
 import { historyTab } from './history-tab.js';
 import { accountsTab, roomsTab } from './accounts-tab.js';
+import { rotationTab } from './rotation-tab.js';
 
 const app = document.getElementById('app');
 
@@ -29,7 +30,7 @@ function login(error){
 function start(balance){
     store.setSaved(balance);
     store.loadDraft();
-    const tabs = [['balance', '平衡表'], ['sim', '模擬器'], ['history', '歷史'], ['accounts', '帳號'], ['rooms', '房間']];
+    const tabs = [['balance', '平衡表'], ['sim', '模擬器'], ['history', '歷史'], ['accounts', '帳號'], ['rooms', '房間'], ['rotation', '輪替商店']];
     const panes = {};
     const ver = h('span', { class: 'ver' });
     const nav = h('nav', { class: 'tabs' }, tabs.map(([id, label]) => h('button', { 'data-tab': id, onclick: () => show(id) }, label)));
@@ -45,7 +46,8 @@ function start(balance){
     const hist = historyTab(panes.history, { diffTable: bal.diffTable });
     const acc = accountsTab(panes.accounts);
     const rooms = roomsTab(panes.rooms);
-    const loaders = { history: hist.load, accounts: acc.load, rooms: rooms.load };
+    const rot = rotationTab(panes.rotation);
+    const loaders = { history: hist.load, accounts: acc.load, rooms: rooms.load, rotation: rot.load };
     const updateVer = () => { ver.textContent = `目前 v${store.saved.ver}`; };
     store.on(updateVer);
     updateVer();

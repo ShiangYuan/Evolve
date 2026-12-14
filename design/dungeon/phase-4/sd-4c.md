@@ -46,7 +46,7 @@ skills: {
     siphon:   { siphonPct: 0.04 }                  // 傷害的 4% 治療血量比例最低的隊員
 },
 themes: {
-    colossus: { floors: ['thick', 'normal', 'thick', 'maze', 'thick'], regenPct: 0.01, bonus: { train: 1.5 } },
+    colossus: { floors: ['thick', 'normal', 'thick', 'maze', 'thick'], regenPct: 0.003, bonus: { train: 1.5 } },
     forge:    { floors: ['fierce', 'normal', 'fierce', 'maze', 'fierce'], eruptEvery: 15, eruptPct: 0.2,
                 bonus: { arcane: 1.5 }, arcaneFrom: 'normal' }
 },

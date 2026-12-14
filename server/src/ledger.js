@@ -2,7 +2,7 @@
 // Durable Objects handle one request at a time, so balance checks and writes cannot race.
 import { DurableObject } from 'cloudflare:workers';
 import { config } from '../../src/dungeon/config.js';
-import { trainCost, dayKeyTW, weekKeyTW } from '../../src/dungeon/core.js';
+import { trainCost, dayKeyTW, weekKeyTW, weekRotation, nextWeekStartTW } from '../../src/dungeon/core.js';
 import { ApiError, json, randomHex, sha256, readJson } from './util.js';
 import { validateName } from './validate.js';
 import { roomMethods, ROOM_SCHEMA } from './rooms.js';
@@ -53,6 +53,7 @@ export class Ledger extends DurableObject {
             this.migrateRuns();
             this.migrateBalance();
             this.migrateCombat();
+            this.migrateThemes();
             this.loadBalance();
         });
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
@@ -111,16 +112,38 @@ export class Ledger extends DurableObject {
             accountId, p.key, p.coins, p.cleared ? 1 : 0, JSON.stringify(p.buys));
     }
 
+    // Items of the weekly rotating shop in a week (SD 4c 6.3). The current week is pinned the first time anyone
+    // looks, so a balance change during the week cannot swap its items.
+    rotation(week, now){
+        const r = this.row('SELECT items, admin FROM rotation_pins WHERE week = ?', week);
+        const items = weekRotation(week, config, r ? JSON.parse(r.items) : null);
+        if (!r && week === weekKeyTW(now)){
+            this.sql.exec('INSERT INTO rotation_pins (week, items, admin, created_at) VALUES (?, ?, 0, ?) ON CONFLICT (week) DO NOTHING',
+                week, JSON.stringify(items), now);
+        }
+        return { items, source: r ? (r.admin ? 'admin' : 'auto') : 'random' };
+    }
+
     shopView(accountId, now){
         const today = this.period(accountId, dayKeyTW(now));
-        const week = this.period(accountId, weekKeyTW(now));
-        return Object.keys(config.shop).map(id => {
-            const def = config.shop[id];
-            let left = null;
-            if (def.daily){ left = def.daily - (today.buys[id] || 0); }
-            if (def.weekly){ left = def.weekly - (week.buys[id] || 0); }
-            return { id, price: def.price, left, daily: !!def.daily, weekly: !!def.weekly };
-        });
+        const wk = weekKeyTW(now);
+        const week = this.period(accountId, wk);
+        const pool = config.rotation.pool;
+        return {
+            perm: Object.keys(config.shop).map(id => {
+                const def = config.shop[id];
+                let left = null;
+                if (def.daily){ left = def.daily - (today.buys[id] || 0); }
+                if (def.weekly){ left = def.weekly - (week.buys[id] || 0); }
+                return { id, price: def.price, left, daily: !!def.daily, weekly: !!def.weekly };
+            }),
+            week: this.rotation(wk, now).items.map(id => ({
+                id, price: pool[id].price, left: Math.max(0, pool[id].weekly - (week.buys[id] || 0)), weekly: true,
+                mats: pool[id].mats || null, item: !!pool[id].item
+            })),
+            weekKey: wk,
+            nextRotation: nextWeekStartTW(now)
+        };
     }
 
     me(accountId, now){
@@ -337,21 +360,53 @@ export class Ledger extends DurableObject {
     // ---- shop ----
 
     buy(id, body, now){
-        const def = config.shop[body.item];
-        if (!def){ throw new ApiError(400, 'item_invalid'); }
+        const perm = config.shop[body.item];
+        const rot = !perm && Object.prototype.hasOwnProperty.call(config.rotation.pool, body.item) ? config.rotation.pool[body.item] : null;
+        if (!perm && !rot){ throw new ApiError(400, 'item_invalid'); }
         const today = this.period(id, dayKeyTW(now));
         const week = this.period(id, weekKeyTW(now));
-        if (def.daily && (today.buys[body.item] || 0) >= def.daily){ throw new ApiError(422, 'limit'); }
-        if (def.weekly && (week.buys[body.item] || 0) >= def.weekly){ throw new ApiError(422, 'limit'); }
+        const def = perm || rot;
+        if (rot){
+            if (!this.rotation(weekKeyTW(now), now).items.includes(body.item)){ throw new ApiError(409, 'not_this_week'); }
+            if ((week.buys[body.item] || 0) >= rot.weekly){ throw new ApiError(422, 'limit'); }
+        }
+        else {
+            if (def.daily && (today.buys[body.item] || 0) >= def.daily){ throw new ApiError(422, 'limit'); }
+            if (def.weekly && (week.buys[body.item] || 0) >= def.weekly){ throw new ApiError(422, 'limit'); }
+        }
         const delta = { coins: -def.price };
         if (def.mats){ Object.assign(delta, def.mats); }
         this.move(id, delta, 'buy', body.item, now);
-        if (def.daily){ today.buys[body.item] = (today.buys[body.item] || 0) + 1; this.savePeriod(id, today); }
-        if (def.weekly){ week.buys[body.item] = (week.buys[body.item] || 0) + 1; this.savePeriod(id, week); }
-        if (def.card){
+        if (!rot && def.daily){ today.buys[body.item] = (today.buys[body.item] || 0) + 1; this.savePeriod(id, today); }
+        if (rot || def.weekly){ week.buys[body.item] = (week.buys[body.item] || 0) + 1; this.savePeriod(id, week); }
+        if (def.card || def.item){
             this.sql.exec('INSERT INTO items (id, account_id, kind, created_at) VALUES (?, ?, ?, ?)', 'i_' + randomHex(8), id, body.item, now);
         }
         return { body: this.me(id, now) };
+    }
+
+    // Admin view of the weekly rotation: this week and the next three (SD 4c 6.2).
+    adminRotation(now){
+        const first = nextWeekStartTW(now) - 7 * 86400000;
+        const out = [];
+        for (let i = 0; i < 4; i++){
+            const start = first + i * 7 * 86400000;
+            const week = weekKeyTW(start + 3600000);
+            out.push({ week, start, current: i === 0, ...this.rotation(week, now) });
+        }
+        return { weeks: out, pool: Object.keys(config.rotation.pool), count: config.rotation.count };
+    }
+
+    pinRotation(week, body, now){
+        if (!/^\d{4}-W\d{2}$/.test(week) || week < weekKeyTW(now)){ throw new ApiError(400, 'week_invalid'); }
+        const pool = config.rotation.pool;
+        const items = Array.isArray(body.items) ? body.items : null;
+        if (!items || items.length !== config.rotation.count || new Set(items).size !== items.length
+            || !items.every(x => typeof x === 'string' && Object.prototype.hasOwnProperty.call(pool, x))){
+            throw new ApiError(400, 'items_invalid');
+        }
+        this.sql.exec('INSERT INTO rotation_pins (week, items, admin, created_at) VALUES (?, ?, 1, ?) ' +
+            'ON CONFLICT (week) DO UPDATE SET items = excluded.items, admin = 1, created_at = excluded.created_at', week, JSON.stringify(items), now);
     }
 
     claimItems(id, body, now){
@@ -375,6 +430,18 @@ export class Ledger extends DurableObject {
             const res = this.adminBalance(method, path, new URL(request.url), body, now);
             if (res){ return res; }
             throw new ApiError(404, 'not_found');
+        }
+        if (method === 'GET' && path === '/admin/rotation'){ return json(this.adminRotation(now)); }
+        const rm = /^\/admin\/rotation\/([^/]+)$/.exec(path);
+        if (rm && method === 'PUT'){
+            this.pinRotation(decodeURIComponent(rm[1]), body, now);
+            return json(this.adminRotation(now));
+        }
+        if (rm && method === 'DELETE'){
+            const week = decodeURIComponent(rm[1]);
+            if (week < weekKeyTW(now)){ throw new ApiError(400, 'week_invalid'); }
+            this.sql.exec('DELETE FROM rotation_pins WHERE week = ?', week);
+            return json(this.adminRotation(now));
         }
         if (method === 'GET' && path === '/admin/settings'){
             return json({ max_accounts: this.setting('max_accounts', S.maxAccounts), signups_per_ip_day: this.setting('signups_per_ip_day', S.signupsPerIpDay) });
@@ -418,7 +485,8 @@ export class Ledger extends DurableObject {
                 MATS.forEach(k => { delta[k] = Math.floor(Number(body[k]) || 0); });
                 if (MATS.some(k => delta[k] !== 0)){ this.move(id, delta, 'admin', body.note || null, now); }
                 (Array.isArray(body.items) ? body.items : []).forEach(kind => {
-                    if (!config.shop[kind] || !config.shop[kind].card){ throw new ApiError(400, 'item_invalid'); }
+                    const ok = (config.shop[kind] && config.shop[kind].card) || (config.rotation.pool[kind] && config.rotation.pool[kind].item);
+                    if (!ok){ throw new ApiError(400, 'item_invalid'); }
                     this.sql.exec('INSERT INTO items (id, account_id, kind, created_at) VALUES (?, ?, ?, ?)', 'i_' + randomHex(8), id, kind, now);
                 });
             });

@@ -324,6 +324,43 @@ await step('IT-PTY-6 a fifth player cannot join a full room', async () => {
     await B.page.waitForSelector('#mTabDungeon .dungeonLobby', { timeout: 15000 });
 });
 
+await step('IT-THM-3 / IT-CLS-2 a colossus room with a summoner', async () => {
+    await editSave(B.page, s => {
+        s.dungeon.hero.classes.summoner = { lv: 15, skills: ['skeleton', 'siphon'] };
+        s.dungeon.hero.cls = 'summoner';
+    });
+    await openDungeon(A.page, 3);
+    await A.page.waitForSelector('#mTabDungeon .dungeonLobby');
+    await A.page.check('#mTabDungeon input[name=dungeonTheme][value=colossus]');
+    await A.page.click('#mTabDungeon .dungeonOpenRoom >> nth=0');
+    const c = await code(A.page);
+    assert.match(await A.page.innerText('#mTabDungeon .dungeonGather'), /巨像墓穴/);
+    await joinWith(B, c);
+    await B.page.waitForSelector('#mTabDungeon .dungeonGather', { timeout: 10000 });
+    assert.match(await B.page.innerText('#mTabDungeon .dungeonGather'), /Colossus crypt/);
+    await A.page.waitForFunction(() => document.querySelectorAll('#mTabDungeon .dungeonMembers tr b').length === 2, null, { timeout: 15000 });
+    await A.page.click('#mTabDungeon .dungeonStartRoom');
+    await B.page.waitForSelector('#mTabDungeon .dungeonResult', { timeout: 150000 });
+    const text = await B.page.innerText('#mTabDungeon .dungeonResult');
+    assert.match(text, /Colossus crypt/);
+    assert.match(text, /Floor 1 \(thick-skinned\)/);
+    assert.match(text, /skeleton took \d+/);
+    if (/Floor 5/.test(text)){ assert.match(text, /Sleeping Colossus · regenerated \d+/); }
+    await B.page.screenshot({ path: path.join(OUT, 'theme-result-en.png'), fullPage: true });
+    await A.page.waitForSelector('#mTabDungeon .dungeonResult', { timeout: 15000 });
+    await A.page.screenshot({ path: path.join(OUT, 'theme-result-zh.png'), fullPage: true });
+    for (const p of [A, B]){
+        while (await p.page.$$eval('#mTabDungeon .dungeonSeen', e => e.length)){
+            const n = await p.page.$$eval('#mTabDungeon .dungeonSeen', e => e.length);
+            await p.page.click('#mTabDungeon .dungeonSeen >> nth=0');
+            await p.page.waitForFunction(k => document.querySelectorAll('#mTabDungeon .dungeonSeen').length < k, n, { timeout: 10000 });
+        }
+    }
+    const s = await waitSave(A.page, x => x.dungeon.history.length >= 1 && x.dungeon.history[0].theme === 'colossus');
+    assert.match(await A.page.innerText('#mTabDungeon #dungeonRun'), /巨像墓穴 · 簡單/);
+    assert.ok(s);
+});
+
 await step('IT-CMB-1 the hero page says luck, not evasion', async () => {
     await openDungeon(A.page, 0);
     const text = await A.page.innerText('#mTabDungeon');

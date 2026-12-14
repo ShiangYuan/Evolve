@@ -2,7 +2,7 @@
 import { h, clear, api, errText, fmtTime, modal } from './dom.js';
 
 const MATS = [['coins', '幣'], ['train', '訓練手冊'], ['arcane', '奧術粉塵'], ['proof', '勇氣之證']];
-const CARDS = [['card_small', '小加速卡'], ['card_mid', '中加速卡'], ['card_large', '大加速卡']];
+const CARDS = [['card_small', '小加速卡'], ['card_mid', '中加速卡'], ['card_large', '大加速卡'], ['class_book', '職業經驗書'], ['relic_reroll', '遺物重骰券']];
 
 export function accountsTab(root){
     const settings = h('div', { class: 'settings' });
@@ -111,9 +111,9 @@ export function roomsTab(root){
         const r = await api('GET', '/admin/rooms' + (filter ? `?state=${filter}` : ''));
         if (!r.ok){ clear(list).append(h('p', { class: 'err' }, errText(r.body && r.body.error))); return; }
         clear(list).append(...[h('table', { class: 'rooms' },
-            h('thead', {}, h('tr', {}, h('th', {}, '房間'), h('th', {}, '房間碼'), h('th', {}, '難度'), h('th', {}, '狀態'), h('th', {}, '建立'), h('th', {}, '出發'), h('th', {}, ''))),
+            h('thead', {}, h('tr', {}, h('th', {}, '房間'), h('th', {}, '房間碼'), h('th', {}, '主題'), h('th', {}, '難度'), h('th', {}, '狀態'), h('th', {}, '建立'), h('th', {}, '出發'), h('th', {}, ''))),
             h('tbody', {}, r.body.map(room => h('tr', { 'data-room': room.id },
-                h('td', { class: 'path' }, room.id), h('td', {}, room.code || '—'), h('td', {}, room.diff),
+                h('td', { class: 'path' }, room.id), h('td', {}, room.code || '—'), h('td', {}, room.theme || 'random'), h('td', {}, room.diff),
                 h('td', {}, (STATES.find(s => s[0] === room.state) || [0, room.state])[1]),
                 h('td', {}, fmtTime(room.created_at)), h('td', {}, fmtTime(room.start)),
                 h('td', {}, room.state === 'gathering' || room.state === 'running' ? disband(room) : null))))),

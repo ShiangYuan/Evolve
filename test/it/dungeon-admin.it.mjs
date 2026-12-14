@@ -414,6 +414,58 @@ await step('IT-ADM-11 grant from the accounts tab and disband from the rooms tab
     await admin.screenshot({ path: path.join(OUT, 'admin-rooms.png') });
 }, admin);
 
+await step('IT-ADM-4C-1/2 the rotation tab lists four weeks; pin and unpin next week', async () => {
+    await admin.click('nav.tabs [data-tab="rotation"]');
+    await admin.waitForSelector('table.rotation tbody tr');
+    assert.equal(await admin.$$eval('table.rotation tbody tr', e => e.length), 4);
+    assert.match(await admin.innerText('table.rotation tbody tr >> nth=0'), /本週/);
+    const row = 'table.rotation tbody tr >> nth=1';
+    await admin.click(`${row} >> button.pin`);
+    await admin.waitForSelector('.modal select');
+    const pool = ['proof_one', 'class_book', 'train_pack_big'];
+    for (let i = 0; i < 3; i++){ await admin.selectOption(`.modal select[name=item${i}]`, pool[i]); }
+    await admin.screenshot({ path: path.join(OUT, 'admin-rotation-pin.png') });
+    await admin.click('.modal .modal-actions button.primary');
+    await admin.waitForSelector('.modal', { state: 'detached' });
+    assert.match(await admin.innerText(`${row} >> td.source`), /指定/);
+    assert.match(await admin.innerText(row), /勇氣之證、職業經驗書、大訓練手冊包/);
+    await admin.screenshot({ path: path.join(OUT, 'admin-rotation.png') });
+    await admin.click(`${row} >> button.unpin`);
+    await admin.waitForFunction(() => /^隨機$/.test(document.querySelectorAll('table.rotation tbody tr')[1].querySelector('td.source').innerText.trim()));
+}, admin);
+
+await step('IT-ADM-4C-3 the theme group saves a new version', async () => {
+    const before = await adminApi('GET', '/admin/balance');
+    await admin.click('nav.tabs [data-tab="balance"]');
+    await admin.fill('input.search', '');
+    assert.match(await admin.innerText('nav.groups'), /副本主題/);
+    assert.match(await admin.innerText('nav.groups'), /輪替商店/);
+    await admin.click('nav.groups button:has-text("副本主題")');
+    await admin.waitForSelector('[data-path="themes.colossus.regenPct"]');
+    assert.equal(await admin.$$eval('select[data-path="themes.forge.floors.0"] option', o => o.length), 4);
+    await admin.screenshot({ path: path.join(OUT, 'admin-themes.png'), fullPage: true });
+    await setField(admin, 'themes.colossus.regenPct', 0.02);
+    await saveDraft(admin, 'IT 巨像再生');
+    await admin.waitForSelector('.modal', { state: 'detached' });
+    assert.equal(await verText(admin), `目前 v${before.ver + 1}`);
+    await admin.click('nav.tabs [data-tab="history"]');
+    await admin.waitForSelector(`tr[data-ver="${before.ver + 1}"]`);
+    // Put the server back for the other integration tests.
+    await adminApi('POST', `/admin/balance/${before.ver}/restore`, { base: before.ver + 1, note: 'IT reset' });
+}, admin);
+
+await step('IT-ADM-4C-4 the simulator runs a theme', async () => {
+    await admin.click('nav.tabs [data-tab="sim"]');
+    await admin.click('[data-preset="vets"]');
+    await admin.check('.sim-form input[name=simtheme][value=forge]');
+    await admin.click('.sim-form .run');
+    await admin.waitForSelector('.sim-result', { timeout: 15000 });
+    const text = await admin.innerText('.sim-result');
+    assert.match(text, /噴發 [\d.]+ 次/);
+    assert.match(text, /每小時奧術粉塵/);
+    await admin.screenshot({ path: path.join(OUT, 'admin-sim-forge.png'), fullPage: true });
+}, admin);
+
 await step('no page errors', async () => {
     assert.deepEqual(errors, []);
 });

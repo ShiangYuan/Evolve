@@ -51,7 +51,8 @@ export const ERRORS = {
     admin_invalid: '金鑰不正確', balance_conflict: '另一個分頁已經存了新版本', balance_invalid: '有欄位不合法',
     balance_unchanged: '沒有任何修改', note_required: '請填寫備註', note_too_long: '備註太長（最多 200 字）',
     balance_too_large: '平衡表太大', version_not_found: '找不到這個版本', network: '連不上伺服器', server_error: '伺服器錯誤',
-    target_invalid: '轉移對象不正確', setting_invalid: '設定值不正確', item_invalid: '物品不正確', room_not_found: '找不到房間'
+    target_invalid: '轉移對象不正確', setting_invalid: '設定值不正確', item_invalid: '物品不正確', room_not_found: '找不到房間',
+    week_invalid: '不能修改已過去的週', items_invalid: '商品不正確'
 };
 
 export function errText(code){

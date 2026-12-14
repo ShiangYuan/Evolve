@@ -6,6 +6,7 @@ import { vBind, clearElement, gameLoop } from '../functions.js';
 import { races } from '../races.js';
 import { config, STATS } from './config.js';
 import { expNeeded, trainCost, relicSlots } from './core.js';
+import { themeIds } from './combat.js';
 import * as state from './state.js';
 import { session } from './net.js';
 import * as online from './online.js';
@@ -26,8 +27,15 @@ function raceName(species){
     return races[species] && races[species].name ? races[species].name : species;
 }
 
-// Local UI state (room code input, copy feedback); made reactive by vBind.
-const ui = { code: '', copied: false };
+// Phase 4c: the lobby's theme choice is remembered in the browser, not in the save (SD 4c 9.1).
+function savedTheme(){
+    let t = 'random';
+    try { t = localStorage.getItem('dungeonTheme') || 'random'; } catch (e) { /* storage blocked */ }
+    return themeIds(config).includes(t) ? t : 'random';
+}
+
+// Local UI state (room code input, copy feedback, theme); made reactive by vBind.
+const ui = { code: '', copied: false, theme: savedTheme(), rerolled: null };
 
 // While a room is gathering, a hero change is sent to the server so the member list stays right (FR-ROOM-7).
 function resync(ok){
@@ -87,11 +95,13 @@ const template = `
         <div class="dungeonBox">
             <p>{{ matsText() }}</p>
             <p v-if="locked()" class="has-text-warning">{{ 'dungeon_locked_run' | t }}</p>
+            <p v-if="books()" class="dungeonBooks">{{ booksText() }}</p>
             <div v-for="id in ownedClasses()" class="dungeonClass" :key="id">
                 <h3><b>{{ clsName(id) }}</b> Lv {{ d.hero.classes[id].lv }} / {{ maxClassLevel() }}
                     <span v-if="id === d.hero.cls" class="has-text-success">({{ 'dungeon_equipped' | t }})</span></h3>
                 <button class="button is-small" :disabled="!canLevel(id)" @click="levelClass(id)">{{ levelText(id) }}</button>
                 <button class="button is-small" :disabled="locked() || id === d.hero.cls" @click="switchClass(id)">{{ 'dungeon_switch' | t }}</button>
+                <button v-if="books()" class="button is-small dungeonUseBook" :disabled="!canUseBook(id)" @click="useBook(id)">{{ 'dungeon_use_book' | t }}</button>
                 <span v-for="(sk, i) in classSkills(id)">
                     <button v-if="!d.hero.classes[id].skills.includes(sk)" class="button is-small" :disabled="!canLearn(id, i)" @click="learn(id, i)">{{ learnText(sk, i) }}</button>
                     <span v-else class="tag is-info">{{ skillName(sk) }}</span>
@@ -108,12 +118,15 @@ const template = `
         <div class="dungeonBox">
             <p>{{ 'dungeon_relic_slots' | t }}: {{ d.hero.relics.length }} / {{ slots() }}</p>
             <p v-if="d.relics.length === 0">{{ 'dungeon_no_relics' | t }}</p>
+            <p v-if="rerolls()" class="dungeonRerolls">{{ rerollsText() }}</p>
+            <p v-if="ui.rerolled" class="has-text-success">{{ ui.rerolled }}</p>
             <div v-for="r in d.relics" class="dungeonRelic" :key="r.id">
                 <span :class="'rarity' + r.rarity">{{ relicName(r) }}</span>
                 <span>{{ affixText(r) }}</span>
                 <button v-if="!equipped(r.id)" class="button is-small" :disabled="locked() || d.hero.relics.length >= slots()" @click="equip(r.id)">{{ 'dungeon_equip' | t }}</button>
                 <button v-else class="button is-small" :disabled="locked()" @click="unequip(r.id)">{{ 'dungeon_unequip' | t }}</button>
                 <button class="button is-small" :disabled="equipped(r.id)" @click="decompose(r.id)">{{ decomposeText(r) }}</button>
+                <button v-if="rerolls()" class="button is-small dungeonReroll" :disabled="!canReroll(r.id)" @click="reroll(r)">{{ 'dungeon_reroll' | t }}</button>
             </div>
         </div>
     </b-tab-item>
@@ -126,12 +139,19 @@ const template = `
                 <p><span class="tag is-warning">{{ 'dungeon_new' | t }}</span> <b>{{ resultHead(r) }}</b></p>
                 <p>{{ rewardText(r.rewards) }} {{ 'dungeon_paid' | t }}<span v-if="r.members.length > 1"> · {{ bonusText(r.members.length) }}</span><span v-if="r.rewards.doubled"> · {{ doubledText(r.rewards.doubled) }}</span></p>
                 <div v-for="(f, i) in r.floors" class="dungeonFloor">
-                    <p>{{ floorHead(f, r.floors, i) }}</p>
+                    <p>{{ floorHead(f, r.floors, i, r.theme) }}</p>
                     <p v-for="h in partyLines(f, r.members)" class="dungeonHeroLine" :class="h.cls">{{ h.text }}</p>
                 </div>
                 <button class="button is-small dungeonSeen" :disabled="busy()" @click="seen([r.id])">{{ 'dungeon_seen' | t }}</button>
             </div>
             <div v-if="!room()" class="dungeonLobby">
+                <h3>{{ 'dungeon_theme_pick' | t }}</h3>
+                <div class="dungeonThemes">
+                    <div v-for="th in themes()" class="dungeonTheme" :key="th"><label class="radio">
+                        <input type="radio" name="dungeonTheme" :value="th" :checked="ui.theme === th" @change="pickTheme(th)" />
+                        <b>{{ themeName(th) }}</b> <span class="has-text-grey">{{ themeDesc(th) }}</span>
+                    </label></div>
+                </div>
                 <h3>{{ 'dungeon_solo' | t }}</h3>
                 <p>{{ 'dungeon_pick_diff' | t }}</p>
                 <button v-for="diff in diffs" class="button dungeonSoloStart" :disabled="!ready() || locked()" @click="start(diff)">{{ diffName(diff) }}</button>
@@ -147,7 +167,7 @@ const template = `
             <div v-else-if="room().state === 'gathering'" class="dungeonGather">
                 <p><b>{{ 'dungeon_room' | t }} <span class="dungeonRoomCode">{{ room().code }}</span></b>
                     <button class="button is-small dungeonCopy" @click="copyCode()">{{ (ui.copied ? 'dungeon_copied' : 'dungeon_copy') | t }}</button>
-                    · {{ diffName(room().diff) }} · {{ musterText() }}</p>
+                    · {{ themeName(room().theme) }} · {{ diffName(room().diff) }} · {{ musterText() }}</p>
                 <table class="dungeonMembers">
                     <tr v-for="i in maxMembers" :key="i">
                         <td>{{ i }}</td>
@@ -169,7 +189,7 @@ const template = `
             <div v-else class="dungeonRunning">
                 <p>{{ runHeader() }}</p>
                 <div v-for="(f, i) in room().floors" class="dungeonFloor">
-                    <p>{{ floorHead(f, room().floors, i) }}</p>
+                    <p>{{ floorHead(f, room().floors, i, room().theme) }}</p>
                     <p v-for="h in partyLines(f, room().members)" class="dungeonHeroLine" :class="h.cls">{{ h.text }}</p>
                 </div>
                 <div v-if="room().revealed < room().total">
@@ -189,11 +209,20 @@ const template = `
             <template v-if="me()">
                 <p>{{ 'dungeon_coins' | t }}: <b>{{ me().wallet.coins }}</b> ({{ dailyText() }})</p>
                 <p class="has-text-grey">{{ 'dungeon_reset_time' | t }}</p>
-                <div v-for="item in me().shop" class="dungeonShopItem">
+                <h3>{{ 'dungeon_shop_perm' | t }}</h3>
+                <div v-for="item in shopPerm()" class="dungeonShopItem" :key="item.id">
                     <span>{{ itemName(item.id) }}</span>
                     <span>{{ priceText(item) }}</span>
                     <button class="button is-small" :disabled="!canBuy(item)" @click="buy(item.id)">{{ 'dungeon_buy' | t }}</button>
                 </div>
+                <template v-if="shopWeek().length">
+                <h3>{{ weekHead() }}</h3>
+                <div v-for="item in shopWeek()" class="dungeonShopItem dungeonWeekItem" :key="'w' + item.id">
+                    <span>{{ itemName(item.id) }} <span class="has-text-grey">{{ itemDesc(item) }}</span></span>
+                    <span>{{ priceText(item) }}</span>
+                    <button class="button is-small" :disabled="!canBuy(item)" @click="buy(item.id)">{{ 'dungeon_buy' | t }}</button>
+                </div>
+                </template>
                 <h3>{{ 'dungeon_pending' | t }} ({{ items().length }})
                     <button v-if="items().length" class="button is-small dungeonClaimAll" :disabled="busy()" @click="claimItems(items().map(i => i.id))">{{ 'dungeon_claim_all' | t }}</button></h3>
                 <div v-for="it in items()" class="dungeonShopItem dungeonPending">
@@ -325,8 +354,52 @@ export function drawDungeon(){
             decompose: act(state.decomposeRelic),
             decomposeText(r){ return loc('dungeon_decompose', [config.rarity[r.rarity].decomposeExp]); },
             diffName(diff){ return loc(`dungeon_diff_${diff}`); },
-            start(diff){ return online.startRunOnline(diff); },
-            openRoom(diff){ return online.createRoomOnline(diff); },
+            start(diff){ return online.startRunOnline(diff, this.theme()); },
+            openRoom(diff){ return online.createRoomOnline(diff, this.theme()); },
+            themes(){ return themeIds(config); },
+            theme(){ return this.themes().includes(ui.theme) ? ui.theme : 'random'; },
+            pickTheme(th){
+                ui.theme = th;
+                try { localStorage.setItem('dungeonTheme', th); } catch (e) { /* storage blocked */ }
+            },
+            themeName(th){ return loc(`dungeon_theme_${th || 'random'}`); },
+            themeDesc(th){
+                const t = config.themes[th];
+                if (!t){ return loc('dungeon_theme_desc_random'); }
+                const b = t.bonus || {};
+                if (th === 'forge'){ return loc('dungeon_theme_desc_forge', [b.arcane || 1, this.diffName(t.arcaneFrom || config.rewards.arcaneFrom)]); }
+                return loc(`dungeon_theme_desc_${th}`, [b.train || 1]);
+            },
+            books(){ return state.ticketCount(global, 'class_book'); },
+            booksText(){ return loc('dungeon_book_count', [this.books()]); },
+            canUseBook(id){ return state.canUseClassBook(global, id); },
+            useBook(id){ return resync(act(state.useClassBook)(id)); },
+            rerolls(){ return state.ticketCount(global, 'relic_reroll'); },
+            rerollsText(){ return loc('dungeon_reroll_count', [this.rerolls()]); },
+            canReroll(id){ return state.canReroll(global, id); },
+            reroll(r){
+                if (!window.confirm(loc('dungeon_reroll_confirm', [this.affixText(r)]))){ return false; }
+                const ok = state.useReroll(global, r.id);
+                if (ok){
+                    ui.rerolled = loc('dungeon_reroll_done', [this.relicName(r) + ' ' + this.affixText(state.findRelic(global, r.id))]);
+                    if (this.equipped(r.id)){ resync(true); }
+                }
+                refreshDungeonUI();
+                return ok;
+            },
+            shopPerm(){ const sh = session.me && session.me.shop; return sh ? (Array.isArray(sh) ? sh : sh.perm) : []; },
+            shopWeek(){ const sh = session.me && session.me.shop; return sh && !Array.isArray(sh) ? (sh.week || []) : []; },
+            weekHead(){
+                const t = session.me.shop.nextRotation;
+                const when = t ? new Date(t).toLocaleString([], { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
+                return loc('dungeon_shop_week', [when]);
+            },
+            itemDesc(item){
+                if (item.mats){
+                    return loc('dungeon_item_contains', [Object.keys(item.mats).map(k => loc(`dungeon_mat_${k}`, [item.mats[k]])).join('、')]);
+                }
+                return loc(`dungeon_item_desc_${item.id}`);
+            },
             joinRoom(){ return online.joinRoomOnline(ui.code).then(ok => { if (ok){ ui.code = ''; } }); },
             leaveRoom(){ return online.leaveRoomOnline(); },
             startRoom(){ return online.startRoomOnline(); },
@@ -347,19 +420,23 @@ export function drawDungeon(){
             runHeader(){
                 const r = this.room();
                 const n = r.members.length;
-                let txt = loc('dungeon_room_header', [this.diffName(r.diff), n]) + ' · ' + this.timeText(r.start);
+                let txt = this.themeName(r.theme) + ' · ' + loc('dungeon_room_header', [this.diffName(r.diff), n]) + ' · ' + this.timeText(r.start);
                 if (r.endAt){ txt += ' · ' + loc('dungeon_eta', [this.mmss(r.endAt - (Date.now() + this.skew()))]); }
                 return txt;
             },
             resultHead(r){
-                const head = loc('dungeon_room_header', [this.diffName(r.diff), r.members.length]);
+                const head = this.themeName(r.theme) + ' · ' + loc('dungeon_room_header', [this.diffName(r.diff), r.members.length]);
                 let txt = head + ' · ' + (r.cleared ? loc('dungeon_run_cleared') : loc('dungeon_run_failed', [r.floors.filter(f => f.win).length]));
                 if (r.totalMs){ txt += ' · ' + loc('dungeon_total_time', [this.mmss(r.totalMs)]); }
                 return txt;
             },
             // Real time of each part of a floor: the floor's real duration split in proportion to its sim seconds.
-            floorHead(f, floors, i){
-                const tilt = loc(`dungeon_tilt_${f.tilt || 'normal'}`);
+            floorHead(f, floors, i, theme){
+                let tilt = loc(`dungeon_tilt_${f.tilt || 'normal'}`);
+                if (f.boss && theme && theme !== 'random'){ tilt += ' · ' + loc(`dungeon_boss_${theme}`); }
+                if (f.mech){
+                    tilt += ' · ' + (f.mech.regen !== undefined ? loc('dungeon_mech_regen', [f.mech.regen]) : loc('dungeon_mech_erupt', [f.mech.erupt]));
+                }
                 const real = f.endMs - (i > 0 ? floors[i - 1].endMs : 0);
                 const sim = (f.move || 0) + (f.kill || 0) + (f.rest || 0);
                 const part = x => this.mmss(sim > 0 ? real * x / sim : 0);
@@ -379,6 +456,8 @@ export function drawDungeon(){
                     let text = loc('dungeon_hero_line', [m.name, this.clsName(m.cls), h.dealt, h.taken]);
                     if (h.healed){ text += ' ' + loc('dungeon_hero_healed', [h.healed]); }
                     if (h.shielded){ text += ' ' + loc('dungeon_hero_shielded', [h.shielded]); }
+                    if (h.minionTaken){ text += ' ' + loc('dungeon_hero_minion', [h.minionTaken]); }
+                    if (h.siphon){ text += ' ' + loc('dungeon_hero_siphon', [h.siphon]); }
                     if (h.lucky){ text += ' ' + loc('dungeon_hero_lucky'); }
                     text += h.down ? ' ' + loc('dungeon_hero_down') : '';
                     return { text, cls: h.down ? 'has-text-danger' : (m.me ? 'has-text-warning' : '') };
@@ -392,7 +471,7 @@ export function drawDungeon(){
             rewardText(rw){ return loc('dungeon_rewards', [rw.coins, rw.train, rw.arcane, rw.proof]); },
             historyText(h){
                 const floors = h.floors.filter(f => f.win).length;
-                let txt = loc('dungeon_history_row', [new Date(h.t).toLocaleString(), this.diffName(h.diff), this.clsName(h.cls), floors, h.rewards.coins]);
+                let txt = loc('dungeon_history_row', [new Date(h.t).toLocaleString(), this.themeName(h.theme) + ' · ' + this.diffName(h.diff), this.clsName(h.cls), floors, h.rewards.coins]);
                 if (h.totalMs){ txt += ' · ' + loc('dungeon_total_time', [this.mmss(h.totalMs)]); }
                 if (h.party){ txt += ' · ' + h.party.map(p => `${p.name}（${this.clsName(p.cls)}）`).join('、'); }
                 return txt;

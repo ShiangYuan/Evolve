@@ -2,7 +2,7 @@
 // settles them, and WebSocket pushes (phase 3 SD sections 5, 8 and 9). Mixed into the Ledger class.
 import { config } from '../../src/dungeon/config.js';
 import { runRewards, partyBonus, dayKeyTW } from '../../src/dungeon/core.js';
-import { simulateExpedition } from '../../src/dungeon/combat.js';
+import { simulateExpedition, themeIds } from '../../src/dungeon/combat.js';
 import { ApiError, randomHex } from './util.js';
 import { validateSnapshot } from './validate.js';
 
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS members (
   room_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, snapshot TEXT NOT NULL,
   joined_at INTEGER NOT NULL, rewards TEXT, seen_at INTEGER, PRIMARY KEY (room_id, account_id));
 CREATE INDEX IF NOT EXISTS members_account ON members (account_id, seen_at);
+CREATE TABLE IF NOT EXISTS rotation_pins (week TEXT PRIMARY KEY, items TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS live_tickets (ticket TEXT PRIMARY KEY, account_id TEXT NOT NULL, expires INTEGER NOT NULL);
 `;
 
@@ -58,6 +59,16 @@ export const roomMethods = {
         });
     },
 
+    // schema_version 5 -> 6 (phase 4c SD 6.1): rooms remember their dungeon theme.
+    migrateThemes(){
+        if (this.setting('schema_version', 2) >= 6){ return; }
+        this.ctx.storage.transactionSync(() => {
+            const cols = this.rows('PRAGMA table_info(rooms)').map(c => c.name);
+            if (!cols.includes('theme')){ this.sql.exec("ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random'"); }
+            this.sql.exec("INSERT INTO settings (key, value) VALUES ('schema_version', '6') ON CONFLICT (key) DO UPDATE SET value = '6'");
+        });
+    },
+
     // ---- reading ----
 
     activeRoom(accountId){
@@ -89,7 +100,7 @@ export const roomMethods = {
         const result = room.result ? JSON.parse(room.result) : null;
         const revealed = this.revealed(room, now);
         return {
-            id: room.id, code: room.code, diff: room.diff, state: room.state, host: room.host,
+            id: room.id, code: room.code, diff: room.diff, theme: room.theme || 'random', state: room.state, host: room.host,
             solo: room.muster_end === null,
             musterEnd: room.muster_end, start: room.start,
             nextAt: result && revealed < result.floors.length ? room.start + result.floors[revealed].endMs : null,
@@ -106,7 +117,7 @@ export const roomMethods = {
             WHERE m.account_id = ? AND r.state = 'done' AND m.seen_at IS NULL ORDER BY r.settled_at`, accountId).map(r => {
             const result = JSON.parse(r.result);
             return {
-                id: r.id, diff: r.diff, start: r.start, end: r.settled_at, cleared: result.cleared, floors: result.floors, totalMs: result.totalMs,
+                id: r.id, diff: r.diff, theme: r.theme || 'random', start: r.start, end: r.settled_at, cleared: result.cleared, floors: result.floors, totalMs: result.totalMs,
                 slot: r.my_slot, rewards: JSON.parse(r.my_rewards),
                 members: this.roomMembers(r.id).map(m => ({ name: m.name, cls: m.snapshot.cls, slot: m.slot }))
             };
@@ -119,7 +130,7 @@ export const roomMethods = {
         const v = this.roomView(room, accountId, now);
         const mine = v.members.find(m => m.me);
         return {
-            id: v.id, diff: v.diff, cls: mine.cls, start: v.start, nextAt: v.nextAt, endAt: v.endAt, total: v.total, revealed: v.revealed,
+            id: v.id, diff: v.diff, theme: v.theme, cls: mine.cls, start: v.start, nextAt: v.nextAt, endAt: v.endAt, total: v.total, revealed: v.revealed,
             floors: this.ownFloors(v.floors, mine.slot),
             done: false, cleared: null, rewards: null
         };
@@ -153,7 +164,8 @@ export const roomMethods = {
     launch(room, now){
         const members = this.roomMembers(room.id);
         const seed = parseInt(randomHex(4), 16);
-        const result = simulateExpedition(members.map(m => m.snapshot), room.diff, seed, this.cfgFor(this.balance.ver), { timeScale: this.testTimeScale() });
+        const result = simulateExpedition(members.map(m => m.snapshot), room.diff, seed, this.cfgFor(this.balance.ver),
+            { timeScale: this.testTimeScale(), theme: room.theme || 'random' });
         this.sql.exec("UPDATE rooms SET state = 'running', code = NULL, start = ?, seed = ?, result = ?, pushed = 0, balance_ver = ? WHERE id = ?",
             now, seed, JSON.stringify(result), this.balance.ver, room.id);
     },
@@ -237,6 +249,13 @@ export const roomMethods = {
         if (config.dungeon.difficulty[diff] === undefined){ throw new ApiError(400, 'diff_invalid'); }
     },
 
+    // Phase 4c: the dungeon theme of a new room; the host decides it, joiners' themes are ignored.
+    checkTheme(theme){
+        if (theme === undefined || theme === null || theme === ''){ return 'random'; }
+        if (!themeIds(config).includes(theme)){ throw new ApiError(400, 'theme_invalid'); }
+        return theme;
+    },
+
     newRoomId(){
         return 'r_' + randomHex(8);
     },
@@ -252,22 +271,24 @@ export const roomMethods = {
 
     soloRun(id, body, now){
         this.checkDiff(body.diff);
+        const theme = this.checkTheme(body.theme);
         const snapshot = validateSnapshot(body.snapshot);
         if (this.activeRoom(id)){ throw new ApiError(409, 'run_active'); }
         const roomId = this.newRoomId();
-        this.sql.exec("INSERT INTO rooms (id, code, host, diff, state, created_at) VALUES (?, NULL, ?, ?, 'gathering', ?)", roomId, id, body.diff, now);
+        this.sql.exec("INSERT INTO rooms (id, code, host, diff, theme, state, created_at) VALUES (?, NULL, ?, ?, ?, 'gathering', ?)", roomId, id, body.diff, theme, now);
         this.sql.exec('INSERT INTO members (room_id, account_id, slot, snapshot, joined_at) VALUES (?, ?, 0, ?, ?)', roomId, id, JSON.stringify(snapshot), now);
-        this.launch({ id: roomId, diff: body.diff }, now);
+        this.launch({ id: roomId, diff: body.diff, theme }, now);
         return { body: this.me(id, now), touched: [id] };
     },
 
     createRoom(id, body, now){
         this.checkDiff(body.diff);
+        const theme = this.checkTheme(body.theme);
         const snapshot = validateSnapshot(body.snapshot);
         if (this.activeRoom(id)){ throw new ApiError(409, 'busy'); }
         const roomId = this.newRoomId();
-        this.sql.exec("INSERT INTO rooms (id, code, host, diff, state, created_at, muster_end) VALUES (?, ?, ?, ?, 'gathering', ?, ?)",
-            roomId, this.newCode(), id, body.diff, now, now + this.musterMs());
+        this.sql.exec("INSERT INTO rooms (id, code, host, diff, theme, state, created_at, muster_end) VALUES (?, ?, ?, ?, ?, 'gathering', ?, ?)",
+            roomId, this.newCode(), id, body.diff, theme, now, now + this.musterMs());
         this.sql.exec('INSERT INTO members (room_id, account_id, slot, snapshot, joined_at) VALUES (?, ?, 0, ?, ?)', roomId, id, JSON.stringify(snapshot), now);
         return { status: 201, body: this.me(id, now), touched: [id] };
     },
@@ -354,8 +375,8 @@ export const roomMethods = {
     // ---- admin ----
 
     adminRooms(state){
-        const q = state ? this.rows('SELECT id, code, host, diff, state, created_at, muster_end, start, settled_at FROM rooms WHERE state = ? ORDER BY created_at DESC LIMIT 200', state)
-            : this.rows('SELECT id, code, host, diff, state, created_at, muster_end, start, settled_at FROM rooms ORDER BY created_at DESC LIMIT 200');
+        const q = state ? this.rows('SELECT id, code, host, diff, theme, state, created_at, muster_end, start, settled_at FROM rooms WHERE state = ? ORDER BY created_at DESC LIMIT 200', state)
+            : this.rows('SELECT id, code, host, diff, theme, state, created_at, muster_end, start, settled_at FROM rooms ORDER BY created_at DESC LIMIT 200');
         return q.map(r => ({ ...r, members: this.rows('SELECT account_id FROM members WHERE room_id = ? ORDER BY slot', r.id).map(m => m.account_id) }));
     },
 
