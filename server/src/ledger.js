@@ -448,6 +448,53 @@ export class Ledger extends DurableObject {
 
     // ---- admin ----
 
+    // Deletes every account created before body.before (ms) with all of its data, for a fresh test start.
+    // dry_run: true only reports. The response carries the deleted rows as a backup.
+    adminPurge(body, now){
+        const before = Number(body.before);
+        if (!Number.isFinite(before) || before <= 0){ throw new ApiError(400, 'before_invalid'); }
+        const ids = this.rows('SELECT id FROM accounts WHERE created_at < ?', before).map(r => r.id);
+        const inIds = `(SELECT id FROM accounts WHERE created_at < ${Math.floor(before)})`;
+        const backup = {
+            before, taken_at: now,
+            accounts: this.rows(`SELECT * FROM accounts WHERE id IN ${inIds}`)
+        };
+        ['wallets', 'transactions', 'periods', 'items', 'runs', 'members', 'live_tickets'].forEach(t => {
+            backup[t] = this.rows(`SELECT * FROM ${t} WHERE account_id IN ${inIds}`);
+        });
+        backup.requests = this.rows(`SELECT * FROM requests WHERE scope IN ${inIds}`);
+        // Rooms left with no surviving member go too; other rooms only lose the purged members.
+        const roomIds = this.rows(`SELECT id FROM rooms WHERE host IN ${inIds} OR id IN (SELECT room_id FROM members WHERE account_id IN ${inIds})`).map(r => r.id);
+        const emptied = roomIds.filter(rid => !this.row(`SELECT 1 AS x FROM members WHERE room_id = ? AND account_id NOT IN ${inIds}`, rid));
+        backup.rooms = roomIds.map(rid => this.row('SELECT * FROM rooms WHERE id = ?', rid));
+        backup.signups = body.reset_signups ? this.rows('SELECT * FROM signups') : [];
+        const counts = { accounts: ids.length, rooms_deleted: emptied.length, rooms_touched: roomIds.length - emptied.length };
+        if (body.dry_run){ return { dry_run: true, counts, backup }; }
+        let touched = [];
+        this.ctx.storage.transactionSync(() => {
+            roomIds.filter(rid => !emptied.includes(rid)).forEach(rid => {
+                const room = this.row('SELECT state FROM rooms WHERE id = ?', rid);
+                if (room.state === 'gathering' || room.state === 'running'){
+                    this.sql.exec("UPDATE rooms SET state = 'disbanded', code = NULL WHERE id = ?", rid);
+                    touched.push(...this.rows(`SELECT account_id FROM members WHERE room_id = ? AND account_id NOT IN ${inIds}`, rid).map(m => m.account_id));
+                }
+            });
+            emptied.forEach(rid => {
+                this.sql.exec('DELETE FROM members WHERE room_id = ?', rid);
+                this.sql.exec('DELETE FROM rooms WHERE id = ?', rid);
+            });
+            ['wallets', 'transactions', 'periods', 'items', 'runs', 'members', 'live_tickets'].forEach(t => {
+                this.sql.exec(`DELETE FROM ${t} WHERE account_id IN ${inIds}`);
+            });
+            this.sql.exec(`DELETE FROM requests WHERE scope IN ${inIds}`);
+            if (body.reset_signups){ this.sql.exec('DELETE FROM signups'); }
+            this.sql.exec(`DELETE FROM accounts WHERE created_at < ?`, Math.floor(before));
+        });
+        ids.forEach(id => this.ctx.getWebSockets(id).forEach(ws => { try { ws.close(4001, 'account_deleted'); } catch (e) { /* closed */ } }));
+        this.afterChange([...new Set(touched)], now);
+        return { dry_run: false, counts, backup };
+    }
+
     async admin(method, path, request, now){
         const body = method === 'GET' ? {} : await readJson(request);
         if (path.startsWith('/admin/balance')){
@@ -482,6 +529,9 @@ export class Ledger extends DurableObject {
             this.ctx.storage.transactionSync(() => { touched = this.adminDisband(dm[1]); });
             this.afterChange(touched, now);
             return json({ ok: true });
+        }
+        if (method === 'POST' && path === '/admin/purge-accounts'){
+            return json(this.adminPurge(body, now));
         }
         if (method === 'PUT' && path === '/admin/settings'){
             ['max_accounts', 'signups_per_ip_day'].forEach(key => {
