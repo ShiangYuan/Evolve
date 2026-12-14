@@ -2,15 +2,15 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 版本 | v0.1 |
-| 狀態 | 待確認 |
-| 依據 | `sa-4b.md` v0.3、`sd-4a.md` v0.2、`../phase-3/sd.md` |
+| 版本 | v0.2 |
+| 狀態 | 待確認（v0.2：拿掉副本主題與新舊並存） |
+| 依據 | `sa-4b.md` v0.4、`sd-4a.md` v0.2、`../phase-3/sd.md` |
 
 ## 1. 設計原則
 
-1. **新舊並存，按房間切換**。新戰鬥放在新檔 `src/dungeon/combat.js`，舊的回合制留在 `core.js` 不動。房間的戰鬥結果帶版本號 `v: 2`，伺服器依版本決定怎麼逐層公開、怎麼結算。部署當下正在打的房間照舊結算（FR-CMB-10）。
+1. **直接取代，不並存**。新戰鬥放在新檔 `src/dungeon/combat.js`；`core.js` 的回合制 `simulateRun`、`simulateParty` 刪除，`runRewards` 改成讀新結果。結果不帶版本號，伺服器只有一套逐層公開與結算。目前沒有其他使用者，部署時若有進行中的房間就直接解散（FR-CMB-10，第 11 節）。
 2. **戰鬥在出發時一次算完**，與階段 3 相同。結果裡已經包含每層的時間、誰倒下、誰幸運加倍，結算時只算錢。
-3. **所有數字進平衡表**。新參數集中在 `config.combat`、`config.themes`，4a 的管理網頁與版本機制直接沿用。
+3. **所有數字進平衡表**。新參數集中在 `config.combat`、`config.tilts`，4a 的管理網頁與版本機制直接沿用。
 4. **時間是累積的，不再固定每層 2 分鐘**。結果記錄每層結束時間（相對出發的毫秒），逐層公開、鬧鐘、結算都看它。
 5. **屬性代號不變**。`eva` 只改顯示名稱為「運氣」，存檔、遺物、快照驗證都不用動。
 
@@ -18,13 +18,13 @@
 
 ```
 出發（單人或房間）
-  └ launch：simulateExpedition(快照們, 難度, 主題, 種子, 目前平衡表)
-       → result { v: 2, theme, floors[ { tilt, move, kill, rest, endMs, heroes[...] } ], totalMs, cleared }
-       → rooms.result、balance_ver、theme
+  └ launch：simulateExpedition(快照們, 難度, 種子, 目前平衡表)
+       → result { floors[ { tilt, move, kill, rest, endMs, heroes[...] } ], totalMs, cleared }
+       → rooms.result、balance_ver
 逐層公開（tick / 鬧鐘）
   └ revealed = 結束時間 ≤ 現在 − 出發 的層數
 結算（全部公開後）
-  └ 每位成員：runRewardsV2(result, 自己的 slot, 難度, 每日狀態, 出發時的平衡表)
+  └ 每位成員：runRewards(result, 自己的 slot, 難度, 每日狀態, 出發時的平衡表)
        → 通過的層各自計獎勵；該層 lucky 就加倍 → 多人加成 → 每日上限
 ```
 
@@ -33,15 +33,15 @@
 | 檔案 | 說明 |
 | --- | --- |
 | `src/dungeon/combat.js`（新） | 新戰鬥模型：英雄數值換算、技能換算、逐波模擬、幸運加倍、隊伍角色 |
-| `src/dungeon/core.js` | 新增 `runRewardsV2`；舊的 `simulateRun`、`simulateParty`、`runRewards` 保留給舊房間 |
-| `src/dungeon/config.js` | 新增 `combat`、`themes` 區塊（第 4 節） |
-| `src/dungeon/balance-meta.js` | 新欄位的說明；新分類「戰鬥」「副本主題」；`eva` 顯示為「運氣」 |
+| `src/dungeon/core.js` | 刪除 `simulateRun`、`simulateParty`；`runRewards` 改讀新結果；`partyMonster` 改用新公式 |
+| `src/dungeon/config.js` | 新增 `combat`、`tilts` 區塊；`floorMs` 刪除（第 4 節） |
+| `src/dungeon/balance-meta.js` | 新欄位的說明；新分類「戰鬥」「層傾向」；`eva` 顯示為「運氣」 |
 | `src/dungeon/sim.js` | 模擬器改用新模型，輸出新增時間、每小時獎勵、加倍次數 |
-| `server/src/rooms.js` | 出發帶主題；依結果版本逐層公開與結算；鬧鐘看下一層結束時間 |
-| `server/src/ledger.js` | 單人出發、開房接受 `theme`；升級 `schema_version` 4 → 5 |
-| `src/dungeon/online.js`、`ui.js` | 大廳選主題；戰報顯示三段時間、倒下、幸運加倍；倒數改看 `nextAt` |
+| `server/src/rooms.js` | 依每層結束時間逐層公開與結算；鬧鐘看下一層結束時間；不再用 `floor_ms` |
+| `server/src/ledger.js` | 升級 `schema_version` 4 → 5：解散進行中的舊房間 |
+| `src/dungeon/online.js`、`ui.js` | 戰報顯示三段時間、倒下、幸運加倍；倒數改看 `nextAt` |
 | `strings/*.json` | 「閃避」改「運氣」，新增約 20 個字串 |
-| `src/dungeon/admin/sim-tab.js` | 模擬器加主題選單與新輸出欄位 |
+| `src/dungeon/admin/sim-tab.js` | 模擬器新輸出欄位 |
 
 ## 4. 設定（`config.js` 新增）
 
@@ -69,17 +69,13 @@ tilts: {
     fierce: { hp: 0.7, dmg: 1.6, len: 1 },     // 高攻
     maze:   { hp: 1, dmg: 1, len: 2 }          // 迷宮
 },
-themes: {
-    random:   { pool: ['normal', 'thick', 'fierce', 'maze'] },                 // 一般副本：每層隨機
-    colossus: { floors: ['thick', 'normal', 'thick', 'maze', 'thick'] },       // 巨像墓穴：厚血為主
-    forge:    { floors: ['fierce', 'normal', 'fierce', 'maze', 'fierce'] }     // 熔爐深坑：高攻為主
-}
+tiltPool: { normal: 1, thick: 1, fierce: 1, maze: 1 }   // 非首領層抽傾向的權重
 ```
 
-- 首領層一律是第 `dungeon.floors` 層，傾向照主題（一般副本的首領層固定 `normal`）。
-- 主題名稱放字串檔（`dungeon_theme_colossus` 等），名字之後要改不影響資料。
-- 新增主題或傾向屬於「種類」，要改程式；主題的層序列與傾向的倍率都是平衡表欄位。
-- 平衡表規則沿用 4a：數字與布林自動成為欄位；`themes.*.floors.*` 是字串，在 `balance-meta.js` 給選項（傾向清單），所以也能在管理網頁改。`themes.random.pool` 同理。
+- 首領層一律是第 `dungeon.floors` 層，傾向固定 `normal`；其他層依 `tiltPool` 權重隨機抽。權重設 0 就不會出現該傾向。
+- 新增傾向屬於「種類」，要改程式；傾向的倍率與抽中權重都是平衡表欄位（全是數字，4a 的規則自動成為欄位）。
+- `dungeon.floorMs`（固定每層時間）刪除，平衡表裡舊的覆寫值在載入時忽略（4a 已經會略過不存在的欄位）。
+- 副本主題（固定的傾向組合）延後設計；之後要做時，只要把「抽傾向」換成「照主題序列」。
 
 ## 5. 戰鬥模型（`combat.js`）
 
@@ -118,10 +114,10 @@ export function combatUnit(snapshot, cfg){
 ### 5.3 逐波模擬
 
 ```
-simulateExpedition(snapshots, diff, theme, seed, cfg):
+simulateExpedition(snapshots, diff, seed, cfg):
   rng = makeRng(seed)
   units = snapshots.map(combatUnit)，血量 = 最大血量
-  tilts = 主題的層序列；random 主題用 rng 從 pool 抽（首領層 normal）
+  tilts = 非首領層用 rng 依 tiltPool 權重抽；首領層 normal
   elapsed = 0（真實毫秒）
   每層 f：
     倒下的人以 revivePct 血量回來；治療、守護的「每層一次」重置
@@ -141,7 +137,7 @@ simulateExpedition(snapshots, diff, theme, seed, cfg):
     endMs = elapsed + 一層時間 × timeScale × 1000
     超過 runLimitMs → 這一層失敗，副本結束
     通過時：每位隊員 lucky = rng() < min(doubleCap, doubleBase × (1 + 運氣 × doublePerLuck))
-  回傳 { v: 2, theme, floors, totalMs: 最後一層的 endMs, cleared }
+  回傳 { floors, totalMs: 最後一層的 endMs, cleared }
 ```
 
 - **全部 rng 呼叫順序固定**（傾向 → 各波浮動 → 幸運擲骰），同樣的輸入一定得到同樣結果（FR-CMB-2）。
@@ -152,7 +148,7 @@ simulateExpedition(snapshots, diff, theme, seed, cfg):
 
 ```js
 {
-  v: 2, theme: 'colossus', cleared: false, totalMs: 412000,
+  cleared: false, totalMs: 412000,
   floors: [
     { floor: 1, tilt: 'thick', win: true, boss: false,
       move: 13.8, kill: 21.4, rest: 5.2, endMs: 161600,
@@ -162,7 +158,7 @@ simulateExpedition(snapshots, diff, theme, seed, cfg):
 }
 ```
 
-- `heroes[].dealt`、`taken`、`down`、`healed`、`shielded` 與階段 3 同名，舊版遊戲畫面也看得懂（只是沒有新欄位）。
+- `heroes[].dealt`、`taken`、`down`、`healed`、`shielded` 與階段 3 同名，戰報畫面可以沿用。
 - 失敗的那一層也在陣列裡（`win: false`），與現在相同。
 
 ### 5.5 隊伍角色
@@ -172,7 +168,7 @@ simulateExpedition(snapshots, diff, theme, seed, cfg):
 ## 6. 獎勵（`core.js`）
 
 ```js
-export function runRewardsV2(result, slot, diff, { dailyCoins, clearedToday, bonus }, cfg){
+export function runRewards(result, slot, diff, { dailyCoins, clearedToday, bonus }, cfg){
     // 每層通過：floorCoins × 難度、floorTrain × 難度、奧術（難度達 arcaneFrom）、首領層 bossCoins × 難度 與 bossProof
     // 該層 heroes[slot].lucky → 這一層的上述獎勵 × 2
     // 全部通關且今天未首通 → + firstClear（不加倍）
@@ -181,45 +177,39 @@ export function runRewardsV2(result, slot, diff, { dailyCoins, clearedToday, bon
 }
 ```
 
-`rooms.settle` 依結果版本選 `runRewardsV2` 或舊的 `runRewards`。成員的 `rewards` 多存一個 `doubled`。
+`rooms.settle` 呼叫新的 `runRewards`。成員的 `rewards` 多存一個 `doubled`。
 
 ## 7. 伺服器
 
 ### 7.1 資料庫
 
-```sql
-ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random';
-```
-
-`schema_version` 4 → 5。舊房間沒有 `v: 2` 的結果，照階段 3 的方式公開與結算。
+不加欄位。`schema_version` 4 → 5 的升級只做一件事：把還在集結或進行中的房間設為解散（結果是舊格式，新程式讀不懂），不發獎勵。`rooms.floor_ms` 欄位留著不用（SQLite 刪欄位麻煩，也沒有好處）。
 
 ### 7.2 逐層公開、鬧鐘、結算
 
-| 項目 | 舊結果（無 `v`） | 新結果（`v: 2`） |
+| 項目 | 階段 3（舊） | 4b |
 | --- | --- | --- |
 | 已公開層數 | `(現在 − 出發) ÷ floor_ms` | `floors` 中 `endMs ≤ 現在 − 出發` 的數量 |
 | 下一次鬧鐘 | 出發 + (已推送 + 1) × floor_ms | 出發 + 下一層的 `endMs` |
 | 結算時間（每日上限用） | 出發 + 層數 × floor_ms | 出發 + `totalMs` |
-| 獎勵 | `runRewards` | `runRewardsV2` |
 
-`roomView` 多回傳 `theme`、`nextAt`（下一層公開的絕對時間，沒有下一層時為 null）、`endAt`（全部公開的時間）。`floorMs` 保留：新結果給「平均每層時間」，讓還沒更新的舊版遊戲畫面不會壞。
+`roomView` 多回傳 `nextAt`（下一層公開的絕對時間，沒有下一層時為 null）與 `endAt`（全部公開的時間），拿掉 `floorMs`。
 
 ### 7.3 API 變更
 
 | 路徑 | 變更 |
 | --- | --- |
-| `POST /v1/runs` | 本文可帶 `theme`（`random`、`colossus`、`forge`），預設 `random`；不認得 → 400 `theme_invalid` |
-| `POST /v1/rooms` | 同上；房間的主題由房主決定，加入者不能改 |
-| `/v1/me` | `room.theme`、`room.nextAt`、`room.endAt`；`results[].theme`；`results[].rewards.doubled` |
+| `POST /v1/runs`、`POST /v1/rooms` | 參數不變 |
+| `/v1/me` | 新增 `room.nextAt`、`room.endAt`、`results[].rewards.doubled`；拿掉 `room.floorMs` |
 
 ### 7.4 測試用時間
 
-本機整合測試用 `TEST_TIME_SCALE`（只在 `TEST_MODE=1` 時生效）覆寫 `combat.timeScale`，例如 0.05 讓一層只要 1 到 2 秒。原本的 `TEST_FLOOR_MS` 只影響舊結果。
+本機整合測試用 `TEST_TIME_SCALE`（只在 `TEST_MODE=1` 時生效）覆寫 `combat.timeScale`，例如 0.05 讓一層只要 1 到 2 秒。原本的 `TEST_FLOOR_MS` 刪除。
 
 ## 8. 模擬器（`sim.js` 與管理網頁）
 
-- `simChunk` 改呼叫 `simulateExpedition` 與 `runRewardsV2`。
-- 新增輸入：主題。
+- `simChunk` 改呼叫 `simulateExpedition` 與新的 `runRewards`。
+- 輸入不變（隊伍、難度、場數）。
 - 輸出：
 
 | 欄位 | 說明 |
@@ -237,38 +227,24 @@ ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random';
 
 | 檔案 | 修改 |
 | --- | --- |
-| `ui.js` | 大廳：主題選單（單選鈕）放在難度按鈕上方，單人與開房共用；集結畫面顯示主題 |
-| `ui.js` | 戰報：每層標題加傾向與三段時間；隊員行加「幸運加倍」；結果標題加主題與總時間 |
+| `ui.js` | 大廳不變 |
+| `ui.js` | 戰報：每層標題加傾向與三段時間；隊員行加「幸運加倍」；結果標題加總時間 |
 | `ui.js` | 進行中：倒數改用 `room.nextAt`；進度條改用時間（已過時間 ÷ `endAt − start`） |
-| `ui.js` | 歷史一行加主題 |
-| `online.js` | `startRun`、`createRoom` 帶 `theme` |
-| `strings` | `dungeon_stat_eva`：「運氣」／Luck；新增主題、傾向、時間、幸運加倍的字串 |
-| `state.js` | `pushHistory` 多存 `theme`；本機的選擇 `ui.theme` 不進存檔 |
+| `ui.js` | 歷史一行加總時間 |
+| `strings` | `dungeon_stat_eva`：「運氣」／Luck；新增傾向、時間、幸運加倍的字串 |
+| `state.js` | `pushHistory` 多存 `totalMs` |
 
 ## 10. UI/UX 設計
 
 ### 10.1 畫面線框
 
-**大廳（遠征頁籤）**
-
-```
-┌ 遠征 ──────────────────────────────────────────────────────┐
-│ 副本主題                                                    │
-│  (●) 一般副本   每層隨機：厚血、高攻、迷宮、普通                    │
-│  ( ) 巨像墓穴   怪物血很厚，需要輸出                              │
-│  ( ) 熔爐深坑   怪物攻擊很痛，需要坦克與治療                        │
-│                                                             │
-│ 單人出發   [普通] [困難] [地獄]                                 │
-│ 組隊       開房間 [普通] [困難] [地獄]                          │
-│            加入房間 [______] [加入]                             │
-└─────────────────────────────────────────────────────────────┘
-```
+**大廳（遠征頁籤）**：與階段 3 相同，只把說明文字「每層 2 分鐘」改成「時間依隊伍強弱而定，最多 30 分鐘」。
 
 **進行中**
 
 ```
 ┌ 遠征 ──────────────────────────────────────────────────────┐
-│ 巨像墓穴 · 困難 · 2 人 · 預計 6 分 50 秒打完                       │
+│ 困難 · 2 人 · 預計 6 分 50 秒打完                               │
 │                                                             │
 │ 第 1 層（厚血）通過 · 移動 55 秒、擊殺 1 分 26 秒、休息 21 秒          │
 │   小明（騎士）輸出 6,120 承受 1,240                               │
@@ -288,7 +264,7 @@ ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random';
 **結果**
 
 ```
-┌ [新] 巨像墓穴 · 困難 · 2 人 · 打到第 4 層 · 共 7 分 12 秒 ─────────┐
+┌ [新] 困難 · 2 人 · 打到第 4 層 · 共 7 分 12 秒 ─────────────────┐
 │ 獎勵：幣 186、訓練手冊 13、奧術粉塵 4（已自動入帳）· 2 人加成 +10%    │
 │ 其中 2 層幸運加倍                                                │
 │ 第 1 層（厚血）…                                                │
@@ -301,13 +277,13 @@ ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random';
 
 **管理網頁**
 
-- 平衡表新增分類「戰鬥」（`combat.*`）與「副本主題」（`tilts.*`、`themes.*`）。傾向序列的每一格是下拉選單。
+- 平衡表新增分類「戰鬥」（`combat.*`）與「層傾向」（`tilts.*`、`tiltPool.*`）。
 - 模擬器：
 
 ```
 ┌ 模擬器 ───────────────────────────────────────────────────────┐
 │ 預設隊伍：[新手單人][老手單人][新手＋老手][老手＋老手][4 人滿級]        │
-│ 主題 (●一般 ○巨像墓穴 ○熔爐深坑)  難度 (●困難)  場數 [200]            │
+│ 難度 (○普通 ●困難 ○地獄)  場數 [200]                                │
 │ … 英雄列 …                                         [執行模擬]       │
 ├─────────────────────────────────────────────────────────────────┤
 │                    已存檔 v3          編輯中（2 欄）      差異          │
@@ -325,28 +301,26 @@ ALTER TABLE rooms ADD COLUMN theme TEXT NOT NULL DEFAULT 'random';
 ### 10.2 操作流程
 
 ```
-出發：遠征頁籤 → 選主題（預設上次選的）→ 按難度 → 進行中畫面
-組隊：房主選主題與難度開房 → 隊友輸入房間碼 → 集結畫面顯示主題 → 出發
+出發：遠征頁籤 → 按難度 → 進行中畫面（與階段 3 相同）
+組隊：房主選難度開房 → 隊友輸入房間碼 → 集結 → 出發（與階段 3 相同）
 看結果：每層依實際花費的時間陸續公開 → 全部公開後自動入帳 → [知道了]
-調平衡：管理網頁 → 戰鬥／副本主題分類改數字 → 模擬器比較「每小時獎勵」→ 存檔
+調平衡：管理網頁 → 戰鬥／層傾向分類改數字 → 模擬器比較「每小時獎勵」→ 存檔
 ```
 
 ### 10.3 互動細節
 
-- 選的主題記在 `localStorage.dungeonTheme`，下次預設選它；不進存檔。
 - 倒數每秒更新（沿用現在的計時器）；`nextAt` 以伺服器時間計算，前端用既有的時鐘差修正。
 - 戰報很長時（4 人 × 5 層），隊員行預設只顯示自己與倒下的人，點「展開」看全部。
 
 ## 11. 部署與升級
 
-1. 合併 PR 後部署伺服器。升級時 `schema_version` 4 → 5。
-2. 部署前已出發的房間沒有 `v: 2` 結果，照舊結算。
-3. GitHub Pages 更新前的舊版遊戲：可以照常出發（不帶主題 = 一般副本），戰報少了新欄位但不會壞。
+1. 合併 PR 後部署伺服器，GitHub Pages 同時更新。升級時 `schema_version` 4 → 5，進行中的舊房間直接解散（沒有其他使用者，部署前我會先確認正式環境沒有進行中的房間）。
+2. 不支援舊版遊戲畫面：部署後請重新整理頁面。舊畫面讀不到 `floorMs`，倒數會不準，但不會影響入帳。
 4. 平衡表：新欄位的預設值來自程式；部署後平衡表版本不變（只存改過的欄位）。管理網頁會出現新欄位。
 5. SA 第 8.2 節顯示首領層用預設值太硬。實作完成後，我會先用模擬器把 `dungeon.bossHp` 的預設值調到「兩位 20 級老手困難約 60% 通關」，把建議值寫進 PR 讓你決定。
 
 ## 12. 安全與相容
 
-- 主題、難度都由伺服器驗證，快照驗證沿用 4a（上限跟著平衡表）。
+- 難度由伺服器驗證，快照驗證沿用 4a（上限跟著平衡表）。
 - 新結果每層多約 60 位元組，5 層 4 人仍在 4 KB 內。
-- 階段 2 的 `me.run`（舊舊版遊戲）照樣提供，`floors` 換成自己的那一份。
+- 階段 2 的 `me.run` 格式不變，`floors` 換成新格式中自己的那一份。
