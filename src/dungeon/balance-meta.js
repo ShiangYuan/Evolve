@@ -8,7 +8,7 @@ export const NAMES = {
     elementalist: '元素使', priest: '祭司', assassin: '刺客', archer: '弓箭手', paladin: '聖騎士', bastion: '堡壘',
     smash: '重擊', taunt: '挑釁', fireball: '火球', heal: '治療', combo: '連擊', dodge: '閃身', block: '格擋',
     protect: '守護', rage: '狂怒', storm: '風暴', blessing: '祝福', backstab: '背刺', volley: '齊射',
-    normal: '普通', hard: '困難', hell: '地獄',
+    easy: '簡單', normal: '普通', hard: '困難', hell: '地獄',
     card_small: '小加速卡', card_mid: '中加速卡', card_large: '大加速卡', train_pack: '訓練手冊包',
     mad: 'MAD', bioseed: '生物播種', cataclysm: '大災變', blackhole: '黑洞', vacuum: '真空崩潰',
     ascend: '飛升', descension: '降臨', terraform: '地球化', 'ai apocalypse': 'AI 末日',

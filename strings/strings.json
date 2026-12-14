@@ -11711,6 +11711,7 @@
   "dungeon_unequip": "Unequip",
   "dungeon_decompose": "Decompose (+%0 EXP)",
   "dungeon_pick_diff": "Choose a difficulty to send your hero:",
+  "dungeon_diff_easy": "Easy",
   "dungeon_diff_normal": "Normal",
   "dungeon_diff_hard": "Hard",
   "dungeon_diff_hell": "Hell",

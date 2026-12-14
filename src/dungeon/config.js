@@ -85,7 +85,7 @@ export const config = {
 
     dungeon: {
         floors: 5,
-        difficulty: { normal: 1, hard: 2, hell: 4 },
+        difficulty: { easy: 0.3, normal: 1, hard: 2, hell: 4 },
         floorGrowth: 0.15,
         bossHp: 3,
         historyMax: 10

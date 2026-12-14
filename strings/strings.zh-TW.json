@@ -11278,6 +11278,7 @@
   "dungeon_unequip": "卸下",
   "dungeon_decompose": "分解（經驗 +%0）",
   "dungeon_pick_diff": "選擇難度派出英雄：",
+  "dungeon_diff_easy": "簡單",
   "dungeon_diff_normal": "普通",
   "dungeon_diff_hard": "困難",
   "dungeon_diff_hell": "地獄",

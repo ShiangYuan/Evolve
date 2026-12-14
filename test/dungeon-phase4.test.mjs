@@ -36,7 +36,7 @@ test('UT-BAL-3 field list covers balance numbers and skips technical values', ()
 test('UT-BAL-4 strict validation reports each bad field', () => {
     const errs = validate({
         'shop.card_mid.price': -5, 'shop.card_small.price': 1.5, 'party.hpPerMember': 99, 'nope.field': 1,
-        'dungeon.bossHp': '3', 'capBreak.3.open': 1, 'rewards.arcaneFrom': 'easy'
+        'dungeon.bossHp': '3', 'capBreak.3.open': 1, 'rewards.arcaneFrom': 'trivial'
     });
     const codes = Object.fromEntries(errs.map(e => [e.path, e.code]));
     assert.deepEqual(codes, {
