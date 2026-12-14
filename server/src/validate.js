@@ -1,8 +1,14 @@
 import { config, STATS } from '../../src/dungeon/config.js';
 import { statCaps } from '../../src/dungeon/core.js';
-
-const CAPS = statCaps();
 import { ApiError } from './util.js';
+
+// Caps follow the balance table, so they are recomputed when it changes (phase 4a SV-BAL-19).
+let capsFor = null, caps = null;
+function currentCaps(){
+    const key = JSON.stringify([config.classes, config.classBase, config.classMaxLevel, config.rarity, config.relicSlots, config.achievement]);
+    if (key !== capsFor){ capsFor = key; caps = statCaps(); }
+    return caps;
+}
 
 // Sanity checks on the hero snapshot: class, skills and per-stat caps (phase 3 SD section 7).
 export function validateSnapshot(s){
@@ -12,6 +18,7 @@ export function validateSnapshot(s){
     const skills = Array.isArray(s.skills) ? s.skills : [];
     if (skills.length > cls.skills.length || skills.some(k => !cls.skills.includes(k))){ throw new ApiError(400, 'snapshot_invalid'); }
     const stats = {};
+    const CAPS = currentCaps();
     for (const k of STATS){
         const v = s.stats && s.stats[k];
         if (!Number.isInteger(v) || v < 0 || v > CAPS[k]){ throw new ApiError(400, 'snapshot_invalid'); }

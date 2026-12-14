@@ -2,7 +2,7 @@
 // minute poll in online.js keeps working when the socket is down or blocked.
 import { global } from '../vars.js';
 import { session, api, serverUrl } from './net.js';
-import { applyMe } from './online.js';
+import { applyMe, syncBalance } from './online.js';
 import { refreshDungeonUI } from './ui.js';
 
 let ws = null;
@@ -63,6 +63,9 @@ async function connect(){
             if (msg.type === 'me' && msg.me){
                 applyMe(msg.me);
                 refreshDungeonUI();
+            }
+            else if (msg.type === 'balance'){
+                syncBalance(msg.ver);
             }
         }
         catch (err){

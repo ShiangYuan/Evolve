@@ -60,10 +60,19 @@ export const roomMethods = {
             .map(m => ({ ...m, snapshot: JSON.parse(m.snapshot), rewards: m.rewards ? JSON.parse(m.rewards) : null }));
     },
 
+    // Running rooms keep the floor time they launched with (phase 4a SD 6.2).
+    roomFloorMs(room){
+        return room.floor_ms || this.floorMs();
+    },
+
+    roomCfg(room){
+        return room.state === 'running' || room.state === 'done' ? this.cfgFor(room.balance_ver) : this.cfgFor(this.balance.ver);
+    },
+
     revealed(room, now){
         if (room.state !== 'running' && room.state !== 'done'){ return 0; }
         const total = JSON.parse(room.result).floors.length;
-        return Math.min(total, Math.max(0, Math.floor((now - room.start) / this.floorMs())));
+        return Math.min(total, Math.max(0, Math.floor((now - room.start) / this.roomFloorMs(room))));
     },
 
     roomView(room, accountId, now){
@@ -73,11 +82,11 @@ export const roomMethods = {
         return {
             id: room.id, code: room.code, diff: room.diff, state: room.state, host: room.host,
             solo: room.muster_end === null,
-            musterEnd: room.muster_end, start: room.start, floorMs: this.floorMs(),
+            musterEnd: room.muster_end, start: room.start, floorMs: this.roomFloorMs(room),
             members: members.map(m => ({ id: m.account_id, name: m.name, cls: m.snapshot.cls, lv: m.snapshot.lv || null, slot: m.slot, me: m.account_id === accountId })),
             revealed, total: result ? result.floors.length : 0,
             floors: result ? result.floors.slice(0, revealed) : [],
-            bonus: partyBonus(members.length)
+            bonus: partyBonus(members.length, this.roomCfg(room))
         };
     },
 
@@ -133,21 +142,22 @@ export const roomMethods = {
     launch(room, now){
         const members = this.roomMembers(room.id);
         const seed = parseInt(randomHex(4), 16);
-        const result = simulateParty(members.map(m => m.snapshot), room.diff, seed);
-        this.sql.exec("UPDATE rooms SET state = 'running', code = NULL, start = ?, seed = ?, result = ?, pushed = 0 WHERE id = ?",
-            now, seed, JSON.stringify(result), room.id);
+        const result = simulateParty(members.map(m => m.snapshot), room.diff, seed, this.cfgFor(this.balance.ver));
+        this.sql.exec("UPDATE rooms SET state = 'running', code = NULL, start = ?, seed = ?, result = ?, pushed = 0, balance_ver = ?, floor_ms = ? WHERE id = ?",
+            now, seed, JSON.stringify(result), this.balance.ver, this.floorMs(), room.id);
     },
 
     // Pays every member in the same transaction as marking the room done, so a room is paid exactly once.
     settle(room, now){
         const result = JSON.parse(room.result);
         const members = this.roomMembers(room.id);
-        const bonus = partyBonus(members.length);
-        const end = room.start + result.floors.length * this.floorMs();
+        const cfg = this.cfgFor(room.balance_ver);
+        const bonus = partyBonus(members.length, cfg);
+        const end = room.start + result.floors.length * this.roomFloorMs(room);
         const day = dayKeyTW(end);
         members.forEach(m => {
             const today = this.period(m.account_id, day);
-            const rw = runRewards(result, room.diff, { dailyCoins: today.coins, clearedToday: today.cleared, bonus });
+            const rw = runRewards(result, room.diff, { dailyCoins: today.coins, clearedToday: today.cleared, bonus }, cfg);
             today.coins += rw.coins;
             if (rw.firstClear){ today.cleared = true; }
             this.savePeriod(m.account_id, today);
@@ -164,7 +174,7 @@ export const roomMethods = {
         const next = [];
         const g = this.row("SELECT MIN(muster_end) AS t FROM rooms WHERE state = 'gathering'");
         if (g && g.t){ next.push(g.t); }
-        this.rows("SELECT start, pushed FROM rooms WHERE state = 'running'").forEach(r => next.push(r.start + (r.pushed + 1) * this.floorMs()));
+        this.rows("SELECT start, pushed, floor_ms FROM rooms WHERE state = 'running'").forEach(r => next.push(r.start + (r.pushed + 1) * this.roomFloorMs(r)));
         if (!next.length){ return this.ctx.storage.deleteAlarm(); }
         return this.ctx.storage.setAlarm(Math.max(Math.min(...next), now + 50));
     },

@@ -11,6 +11,10 @@
 //   disable <id> | enable <id>
 //   rooms [state]                            list rooms (gathering | running | done | disbanded)
 //   disband <roomId>                         force-disband a room (a running room pays nothing)
+//   balance get                              current balance version and overrides
+//   balance history                          versions, newest first
+//   balance set <file.json> note=text        save a file exported from the admin page as a new version
+//   balance restore <ver> [note=text]        new version equal to <ver> (0 = defaults)
 const SERVER = (process.env.DUNGEON_SERVER || 'http://127.0.0.1:8787').replace(/\/$/, '');
 const KEY = process.env.ADMIN_KEY;
 if (!KEY){ console.error('Set ADMIN_KEY.'); process.exit(2); }
@@ -33,6 +37,21 @@ async function call(method, path, body){
     return data;
 }
 
+async function balance([sub, a, ...rest]){
+    const cur = await call('GET', '/admin/balance');
+    const note = (rest.concat(a ? [a] : []).find(x => x.startsWith('note=')) || '').slice(5);
+    if (sub === 'get'){ return cur; }
+    if (sub === 'history'){ return (await call('GET', '/admin/balance/history?limit=200')).versions; }
+    if (sub === 'set'){
+        const { readFileSync } = await import('node:fs');
+        const data = JSON.parse(readFileSync(a, 'utf8'));
+        return call('PUT', '/admin/balance', { base: cur.ver, overrides: data.overrides || data, note });
+    }
+    if (sub === 'restore'){ return call('POST', `/admin/balance/${Number(a)}/restore`, { base: cur.ver, note: note || undefined }); }
+    console.error('balance get | history | set <file> note=... | restore <ver> [note=...]');
+    process.exit(2);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 let out;
 switch (cmd){
@@ -43,9 +62,10 @@ switch (cmd){
     case 'transfer': out = await call('POST', `/admin/accounts/${args[0]}/transfer`, { to: args[1] }); break;
     case 'rooms': out = await call('GET', '/admin/rooms' + (args[0] ? `?state=${args[0]}` : '')); break;
     case 'disband': out = await call('POST', `/admin/rooms/${args[0]}/disband`, {}); break;
+    case 'balance': out = await balance(args); break;
     case 'disable': case 'enable': out = await call('POST', `/admin/accounts/${args[0]}/${cmd}`, {}); break;
     default:
-        console.error('Commands: accounts | tx <id> | grant <id> k=v... | settings k=v... | transfer <from> <to> | disable <id> | enable <id> | rooms [state] | disband <roomId>');
+        console.error('Commands: accounts | tx <id> | grant <id> k=v... | settings k=v... | transfer <from> <to> | disable <id> | enable <id> | rooms [state] | disband <roomId> | balance get|history|set|restore');
         process.exit(2);
 }
 console.log(Array.isArray(out) && out.length && typeof out[0] === 'object' ? (console.table(out), '') : JSON.stringify(out, null, 2));

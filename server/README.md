@@ -34,6 +34,15 @@ DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs grant a_xxxx coins=500 i
 DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs transfer a_old a_new
 DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs rooms running
 DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs disband r_xxxx
+DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs balance history
+DUNGEON_SERVER=... ADMIN_KEY=... node scripts/admin.mjs balance restore 3 note=回到v3
 ```
+
+### 平衡表與管理網頁（階段 4a）
+
+- 管理網頁：`https://evolve-dungeon.evolve-dungeon-server.workers.dev/admin.html`，輸入管理金鑰後使用。原始碼在 `admin/`（外殼與樣式）和 `src/dungeon/admin/`（程式），`npm run deploy`、`npm run dev`、`npm test` 都會先執行 `scripts/build-admin.mjs`，把它們打包成一個 HTML 字串 `src/admin-page.js`（不提交），由 Worker 在 `/admin.html` 回應。
+- 數值預設值在 `src/dungeon/config.js`；伺服器只存改過的欄位（`balance_versions` 表），版本 0 就是預設值。
+- 欄位的中文說明、單位與範圍在 `src/dungeon/balance-meta.js`。新增欄位不寫說明也會出現在表單上。
+- 本機：`npm run dev`，開 `http://127.0.0.1:8787/admin.html`，金鑰是 `.dev.vars` 的 `ADMIN_KEY`。整合測試：`node test/it/dungeon-admin.it.mjs`。
 
 `ADMIN_KEY` 只存在 Worker 密鑰與管理者手上，不進 repo。

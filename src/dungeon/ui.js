@@ -88,7 +88,7 @@ const template = `
             <p>{{ matsText() }}</p>
             <p v-if="locked()" class="has-text-warning">{{ 'dungeon_locked_run' | t }}</p>
             <div v-for="id in ownedClasses()" class="dungeonClass" :key="id">
-                <h3><b>{{ clsName(id) }}</b> Lv {{ d.hero.classes[id].lv }} / ${config.classMaxLevel}
+                <h3><b>{{ clsName(id) }}</b> Lv {{ d.hero.classes[id].lv }} / {{ maxClassLevel() }}
                     <span v-if="id === d.hero.cls" class="has-text-success">({{ 'dungeon_equipped' | t }})</span></h3>
                 <button class="button is-small" :disabled="!canLevel(id)" @click="levelClass(id)">{{ levelText(id) }}</button>
                 <button class="button is-small" :disabled="locked() || id === d.hero.cls" @click="switchClass(id)">{{ 'dungeon_switch' | t }}</button>
@@ -288,6 +288,7 @@ export function drawDungeon(){
             achText(){ return loc('dungeon_ach_bonus', [Math.round(state.achBonus(global) * 100)]); },
             slots(){ return relicSlots(global.dungeon.hero.level); },
             clsName(id){ return loc(`dungeon_class_${id}`); },
+            maxClassLevel(){ return config.classMaxLevel; },
             skillName(id){ return loc(`dungeon_skill_${id}`); },
             matsText(){
                 const w = this.wallet();

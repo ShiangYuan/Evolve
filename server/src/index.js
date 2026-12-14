@@ -1,5 +1,6 @@
 // Worker entry: CORS, then every API request goes to the single Ledger Durable Object.
 import { Ledger } from './ledger.js';
+import ADMIN_PAGE from './admin-page.js';
 
 export { Ledger };
 
@@ -23,6 +24,13 @@ export default {
             return new Response(null, { status: 204, headers: cors });
         }
         const url = new URL(request.url);
+        // Phase 4a admin page. It holds no secret: every admin API call needs the key.
+        if (request.method === 'GET' && (url.pathname === '/admin.html' || url.pathname === '/admin')){
+            return new Response(ADMIN_PAGE, { headers: {
+                'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache',
+                'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex'
+            } });
+        }
         if (!url.pathname.startsWith('/v1/') && !url.pathname.startsWith('/admin/')){
             return new Response(JSON.stringify({ error: 'not_found' }), { status: 404, headers: { 'content-type': 'application/json', ...cors } });
         }

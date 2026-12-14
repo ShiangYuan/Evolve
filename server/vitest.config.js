@@ -5,7 +5,7 @@ export default defineConfig({
     plugins: [
         cloudflareTest({
             wrangler: { configPath: './wrangler.toml' },
-            miniflare: { bindings: { ADMIN_KEY: 'test-admin', IP_SALT: 'test-salt', TEST_MODE: '1', TEST_FLOOR_MS: '' } }
+            miniflare: { bindings: { ADMIN_KEY: 'test-admin', IP_SALT: 'test-salt', TEST_MODE: '1', TEST_FLOOR_MS: '', TEST_MUSTER_MS: '' } }
         })
     ]
 });

@@ -8,6 +8,8 @@ import { session, api, newReqId } from './net.js';
 import * as state from './state.js';
 import { refreshDungeonUI } from './ui.js';
 import * as live from './live.js';
+import { appliedBalance } from './balance.js';
+import { storeBalance } from './balance-client.js';
 
 function saveNow(){
     try {
@@ -25,6 +27,7 @@ function account(){
 // Applies a fresh /v1/me: reconciles the run lock, writes floor messages for newly revealed floors and
 // announces settled results once (phase 3: rooms pay out by themselves).
 export function applyMe(me){
+    if (me.balanceVer !== undefined){ syncBalance(me.balanceVer); }
     const prev = session.me;
     session.me = me;
     session.lastSync = Date.now();
@@ -44,6 +47,26 @@ export function applyMe(me){
             messageQueue(loc('dungeon_msg_settled', [r.rewards.coins, r.rewards.train, r.rewards.arcane, r.rewards.proof]), 'info', false, ['events']);
         }
     });
+}
+
+// Downloads the balance table when the server has another version (SD 4a section 8).
+let balanceFetch = null;
+export function syncBalance(ver){
+    if (ver === appliedBalance().ver || balanceFetch){ return balanceFetch; }
+    balanceFetch = (async function(){
+        try {
+            const r = await api('GET', '/v1/balance?have=' + appliedBalance().ver);
+            if (r.ok && r.body && r.body.overrides){
+                storeBalance(r.body.ver, r.body.overrides);
+                refreshDungeonUI();
+            }
+        }
+        catch (e){
+            console.error('dungeon balance sync', e);
+        }
+        balanceFetch = null;
+    })();
+    return balanceFetch;
 }
 
 async function action(fn){
