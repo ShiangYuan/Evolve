@@ -215,7 +215,8 @@ const C = await player('Cara');
 
 await step('IT-PTY-1 open a room, friends join by code, lists update live', async () => {
     await openDungeon(A.page, 3);
-    await A.page.click('#mTabDungeon .dungeonOpenRoom >> nth=0');
+    await A.page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
+    await A.page.click('#mTabDungeon .dungeonOpenRoom');
     const c = await code(A.page);
     assert.match(c, /^[A-Z2-9]{6}$/);
     await joinWith(B, c.toLowerCase());
@@ -298,7 +299,8 @@ await step('IT-PTY-5/8 alone at muster time, without WebSocket: runs solo by pol
     const D = await player('Dan', { noSocket: true });
     shotPage = D.page;
     await openDungeon(D.page, 3);
-    await D.page.click('#mTabDungeon .dungeonOpenRoom >> nth=0');
+    await D.page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
+    await D.page.click('#mTabDungeon .dungeonOpenRoom');
     await code(D.page);
     // muster 20s + 5 floors x 3s; the page polls once a minute, so allow two polls.
     await D.page.waitForSelector('#mTabDungeon .dungeonResult', { timeout: 150000 });
@@ -313,7 +315,8 @@ await step('IT-PTY-6 a fifth player cannot join a full room', async () => {
     const E = await player('Eve');
     const F = await player('Fay');
     await openDungeon(A.page, 3);
-    await A.page.click('#mTabDungeon .dungeonOpenRoom >> nth=0');
+    await A.page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
+    await A.page.click('#mTabDungeon .dungeonOpenRoom');
     const c = await code(A.page);
     for (const p of [B, C, E]){ await joinWith(p, c); await p.page.waitForSelector('#mTabDungeon .dungeonGather', { timeout: 10000 }); }
     await joinWith(F, c);
@@ -331,8 +334,9 @@ await step('IT-THM-3 / IT-CLS-2 a colossus room with a summoner', async () => {
     });
     await openDungeon(A.page, 3);
     await A.page.waitForSelector('#mTabDungeon .dungeonLobby');
-    await A.page.check('#mTabDungeon input[name=dungeonTheme][value=colossus]');
-    await A.page.click('#mTabDungeon .dungeonOpenRoom >> nth=0');
+    await A.page.click('#mTabDungeon .dungeonTheme[data-theme=colossus]');
+    await A.page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
+    await A.page.click('#mTabDungeon .dungeonOpenRoom');
     const c = await code(A.page);
     assert.match(await A.page.innerText('#mTabDungeon .dungeonGather'), /巨像墓穴/);
     await joinWith(B, c);

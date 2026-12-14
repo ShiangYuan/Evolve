@@ -171,7 +171,7 @@ async function step(name, fn){
 
 const page = shotPage = await newPage();
 let account = null;
-const BUY_SMALL = '#mTabDungeon #dungeonShop .dungeonShopItem:not(.dungeonCard):not(.dungeonPending) >> nth=0 >> .button';
+const BUY_SMALL = '#mTabDungeon #dungeonShop .dungeonShopItem:not(.dungeonCard):not(.dungeonPending):not(.dungeonWeekItem) >> nth=0 >> .button';
 
 await step('IT-ON-7 no server request before the dungeon is unlocked', async () => {
     await evolveToCivilization(page);
@@ -219,8 +219,9 @@ await step('IT-ON-2 editing coins in the save does not change the wallet', async
 
 await step('IT-ON-3 a run is resolved on the server and pays into the wallet', async () => {
     await openDungeon(page, 3);
+    await page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
     await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart');
-    await page.waitForSelector('#mTabDungeon #dungeonRun progress', { timeout: 10000 });
+    await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonRunBar', { timeout: 10000 });
     let s = await waitSave(page, x => x.dungeon.run && x.dungeon.run.server);
     // TEST_TIME_SCALE shortens floors; the tab syncs when a floor is due.
     // Phase 3: the run pays out by itself; the result waits for "Got it".
@@ -296,13 +297,14 @@ await step('IT-ON-5 a server failure shows the offline banner, retry recovers', 
 await step('IT-THM-1/2 pick the forge, it is remembered, the run shows it', async () => {
     await openDungeon(page, 3);
     await page.waitForSelector('#mTabDungeon .dungeonLobby');
-    await page.check('#mTabDungeon input[name=dungeonTheme][value=forge]');
+    await page.click('#mTabDungeon .dungeonTheme[data-theme=forge]');
     await page.reload();
     await ready(page);
     await openDungeon(page, 3);
-    assert.ok(await page.isChecked('#mTabDungeon input[name=dungeonTheme][value=forge]'), 'theme remembered');
+    assert.equal(await page.getAttribute('#mTabDungeon .dungeonTheme[data-theme=forge]', 'aria-checked'), 'true', 'theme remembered');
     await page.screenshot({ path: path.join(OUT, 'lobby-themes-en.png') });
-    await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart >> nth=0');
+    await page.click('#mTabDungeon .dungeonDiff[data-diff=easy]');
+    await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart');
     await page.waitForSelector('#mTabDungeon .dungeonRunning', { timeout: 10000 });
     assert.match(await page.innerText('#mTabDungeon .dungeonRunning'), /Forge pit/);
     await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonResult', { timeout: 120000 });
@@ -320,7 +322,7 @@ await step('IT-ROT-1 the shop has permanent and weekly sections', async () => {
     assert.equal(await page.$$eval('#mTabDungeon .dungeonWeekItem', e => e.length), 3);
     const text = await page.innerText('#mTabDungeon #dungeonShop');
     assert.match(text, /Always available/);
-    assert.match(text, /This week \(next rotation: /);
+    assert.match(text, /This week\s+Next rotation /);
 });
 
 await step('IT-ROT-2 buy and claim a class manual and a reroll ticket', async () => {
@@ -347,7 +349,7 @@ await step('IT-ROT-2 buy and claim a class manual and a reroll ticket', async ()
 await step('IT-ROT-3 a class manual raises the ranger without switching', async () => {
     await openDungeon(page, 1);
     await page.waitForSelector('#mTabDungeon .dungeonUseBook');
-    assert.match(await page.innerText('#mTabDungeon .dungeonBooks'), /Class manuals × 1/);
+    assert.match(await page.innerText('#mTabDungeon .dungeonMats'), /Class manuals\s+1/);
     const before = (await readSave(page)).dungeon.hero;
     await page.locator('#mTabDungeon #dungeonClass .dungeonClass', { hasText: 'Ranger' }).locator('.dungeonUseBook').click();
     const s = await waitSave(page, x => x.dungeon.hero.classes.ranger.lv === before.classes.ranger.lv + 1, 20000);
@@ -375,9 +377,9 @@ await step('IT-CLS-1 a level 20 hero promotes a ranger to bard', async () => {
     await adminApi('POST', `/admin/accounts/${account.id}/grant`, { proof: 1, note: 'it 4c' });
     await editSave(page, s => { s.dungeon.hero.level = 20; s.dungeon.hero.classes.ranger.lv = 10; });
     await openDungeon(page, 1);
-    const row = page.locator('#mTabDungeon #dungeonClass .dungeonClass', { hasText: 'Bard' });
+    const row = page.locator('#mTabDungeon #dungeonClass .dungeonPromoteItem', { hasText: 'Bard' });
     await row.locator('.button').waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('#mTabDungeon #dungeonClass .dungeonClass')].some(d => /Bard/.test(d.innerText) && !d.querySelector('.button').disabled), null, { timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('#mTabDungeon #dungeonClass .dungeonPromoteItem')].some(d => /Bard/.test(d.innerText) && !d.querySelector('.button').disabled), null, { timeout: 15000 });
     await row.locator('.button').click();
     const s = await waitSave(page, x => !!x.dungeon.hero.classes.bard, 15000);
     assert.equal(s.dungeon.hero.classes.bard.lv, 1);
