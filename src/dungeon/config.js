@@ -31,8 +31,8 @@ export const config = {
     promote: { heroLevel: 20, classLevel: 10, proof: 1 },
     classes: {
         warrior:   { base: true, dmg: 'phys', main: ['str', 'con'], growth: [3, 1], skills: ['smash', 'taunt'], adv: ['berserker', 'knight'] },
-        mage:      { base: true, dmg: 'magic', main: ['int'], growth: [3, 1], skills: ['fireball', 'heal'], adv: ['elementalist', 'priest'] },
-        ranger:    { base: true, dmg: 'phys', main: ['agi', 'eva'], growth: [3, 1], skills: ['combo', 'dodge'], adv: ['assassin', 'archer'] },
+        mage:      { base: true, dmg: 'magic', main: ['int'], growth: [3, 1], skills: ['fireball', 'heal'], adv: ['elementalist', 'priest', 'summoner'] },
+        ranger:    { base: true, dmg: 'phys', main: ['agi', 'eva'], growth: [3, 1], skills: ['combo', 'dodge'], adv: ['assassin', 'archer', 'bard'] },
         guard:     { base: true, dmg: 'phys', main: ['def', 'con'], growth: [3, 1], skills: ['block', 'protect'], adv: ['paladin', 'bastion'] },
         berserker: { from: 'warrior', dmg: 'phys', main: ['str', 'con'], growth: [4, 1], skills: ['smash', 'rage'] },
         knight:    { from: 'warrior', dmg: 'phys', main: ['str', 'def'], growth: [4, 1], skills: ['smash', 'taunt'] },
@@ -41,7 +41,10 @@ export const config = {
         assassin:  { from: 'ranger', dmg: 'phys', main: ['agi', 'str'], growth: [4, 1], skills: ['combo', 'backstab'] },
         archer:    { from: 'ranger', dmg: 'phys', main: ['agi', 'eva'], growth: [4, 1], skills: ['combo', 'volley'] },
         paladin:   { from: 'guard', dmg: 'phys', main: ['def', 'con'], growth: [4, 1], skills: ['block', 'heal'] },
-        bastion:   { from: 'guard', dmg: 'phys', main: ['def', 'eva'], growth: [4, 1], skills: ['block', 'protect'] }
+        bastion:   { from: 'guard', dmg: 'phys', main: ['def', 'agi'], growth: [4, 1], skills: ['block', 'protect'] },
+        // Phase 4c (SA 4c section 5).
+        bard:      { from: 'ranger', dmg: 'phys', main: ['agi', 'eva'], growth: [4, 1], skills: ['warsong', 'fortune'] },
+        summoner:  { from: 'mage', dmg: 'magic', main: ['int', 'con'], growth: [4, 1], skills: ['skeleton', 'siphon'] }
     },
     // Skill slots: first skill at class level 5, second at 10.
     skillLevels: [5, 10],
@@ -60,7 +63,12 @@ export const config = {
         storm:    { every: 4, mult: 3 },
         blessing: { regen: 0.05 },
         backstab: { first: 3 },
-        volley:   { every: 3, hits: 3, mult: 0.8 }
+        volley:   { every: 3, hits: 3, mult: 0.8 },
+        // Phase 4c: party auras (the best one counts, they never stack), a skeleton minion and life siphon.
+        warsong:  { partyDps: 1.10 },
+        fortune:  { partyLuck: 0.05 },
+        skeleton: { minionHp: 0.6, minionDps: 0.3 },
+        siphon:   { siphonPct: 0.04 }
     },
 
     rarity: {
@@ -115,6 +123,15 @@ export const config = {
         maze: { hp: 1, dmg: 1, len: 2 }
     },
     tiltPool: { normal: 1, thick: 1, fierce: 1, maze: 1 },
+    // Phase 4c dungeon themes (SA 4c section 4). `random` (the plain dungeon) is not listed here: it draws tilts
+    // from tiltPool. The last entry of `floors` is the boss floor.
+    themes: {
+        colossus: { floors: ['thick', 'normal', 'thick', 'maze', 'thick'], regenPct: 0.003, bonus: { train: 1.5 } },
+        forge: {
+            floors: ['fierce', 'normal', 'fierce', 'maze', 'fierce'], eruptEvery: 15, eruptPct: 0.2,
+            bonus: { arcane: 1.5 }, arcaneFrom: 'normal'
+        }
+    },
     rewards: {
         floorCoins: 10, floorTrain: 1, arcaneFrom: 'hard',
         bossCoins: 50, bossProof: 1,
@@ -125,6 +142,17 @@ export const config = {
         card_mid:   { price: 200, card: 'mid', daily: 3 },
         card_large: { price: 550, card: 'large', weekly: 2 },
         train_pack: { price: 120, mats: { train: 10 } }
+    },
+    // Phase 4c weekly rotating shop (SA 4c section 7): `count` items drawn from the pool each Monday 00:00 Taipei.
+    rotation: {
+        count: 3,
+        pool: {
+            arcane_pack:    { price: 150, weekly: 2, weight: 1, mats: { arcane: 5 } },
+            proof_one:      { price: 400, weekly: 1, weight: 1, mats: { proof: 1 } },
+            class_book:     { price: 250, weekly: 2, weight: 1, item: true },
+            relic_reroll:   { price: 300, weekly: 1, weight: 1, item: true },
+            train_pack_big: { price: 300, weekly: 1, weight: 1, mats: { train: 30 } }
+        }
     },
     // Phase 3 rooms.
     party: {

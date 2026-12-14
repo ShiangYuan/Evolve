@@ -30,8 +30,9 @@ console.log('ok   account created', auth.id);
 const me = await call('GET', '/v1/me', { auth });
 assert.equal(me.status, 200);
 assert.equal(me.body.wallet.coins, 0);
-assert.equal(me.body.shop.length, 4);
-console.log('ok   /v1/me, shop has', me.body.shop.length, 'items');
+assert.equal(me.body.shop.perm.length, 4);
+assert.equal(me.body.shop.week.length, 3);
+console.log('ok   /v1/me, shop has', me.body.shop.perm.length, 'permanent and', me.body.shop.week.length, 'weekly items');
 
 assert.equal((await call('GET', '/v1/me', { auth: { id: auth.id, secret: '00'.repeat(32) } })).status, 401);
 console.log('ok   wrong secret refused');
@@ -56,10 +57,17 @@ console.log('ok   balance v' + pub.body.ver + ', defaults match');
 // Phase 3: a two-player room and a live push.
 const second = (await call('POST', '/v1/accounts', { body: { reqId: 'smoke-' + randomUUID() }, admin: KEY })).body.account;
 const snap = { cls: 'warrior', stats: { str: 20, con: 20, int: 5, agi: 10, def: 10, eva: 5 }, skills: [], lv: 5 };
-const opened = await call('POST', '/v1/rooms', { auth, body: { reqId: 'smoke-' + randomUUID(), diff: 'normal', snapshot: snap } });
+const opened = await call('POST', '/v1/rooms', { auth, body: { reqId: 'smoke-' + randomUUID(), diff: 'normal', theme: 'colossus', snapshot: snap } });
 assert.equal(opened.status, 201, JSON.stringify(opened.body));
 const room = opened.body.room;
-console.log('ok   room opened', room.code);
+assert.equal(room.theme, 'colossus');
+console.log('ok   room opened', room.code, 'in the colossus crypt');
+if (KEY){
+    const rot = await call('GET', '/admin/rotation', { admin: KEY });
+    assert.equal(rot.status, 200);
+    assert.equal(rot.body.weeks[0].items.length, me.body.shop.week.length);
+    console.log('ok   weekly rotation:', rot.body.weeks.map(w => `${w.week} ${w.items.join('/')} (${w.source})`).join(', '));
+}
 
 let pushed = null;
 if (typeof WebSocket !== 'undefined'){
@@ -96,6 +104,7 @@ console.log('ok   room started');
 assert.ok(started.body.room.nextAt > started.body.room.start, 'room.nextAt');
 assert.ok(started.body.room.endAt >= started.body.room.nextAt, 'room.endAt');
 assert.equal(started.body.room.floorMs, undefined);
+assert.equal(started.body.room.theme, 'colossus');
 console.log(`ok   phase 4b timing: first floor in ${Math.round((started.body.room.nextAt - started.body.room.start) / 1000)} s, all in ${Math.round((started.body.room.endAt - started.body.room.start) / 60000)} min`);
 
 if (KEY){

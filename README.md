@@ -1,4 +1,32 @@
-# Evolve
+# Evolve Dungeon
+
+A fork of [Evolve](https://github.com/pmotschmann/Evolve) that adds an online co-op **dungeon** for friends. The original game is unchanged; the dungeon is a new tab that unlocks after your first reset.
+
+## Play
+
+https://shiangyuan.github.io/EvolveDungeon/
+
+Original game: https://pmotschmann.github.io/Evolve/
+
+## Dungeon features
+
+- **Hero**: one hero per save. Game resets give hero XP and a race relic (the race and reset type decide rarity and affixes). Prestige resources break the level cap. Achievements and races played give stat bonuses.
+- **Classes**: warrior, mage, ranger and guard, plus advanced classes (berserker, knight, elementalist, priest, summoner, assassin, archer, bard, paladin, bastion). Stats come from the current class; train classes with manuals, learn skills with arcane dust, promote with a proof of valor. Class manuals raise any owned class without switching.
+- **Relics**: equip in slots that grow with hero level, decompose into hero XP, reroll affix values with a reroll ticket.
+- **Expeditions**: five floors resolved on the server, so you can close the game. Pick a dungeon (normal, Colossus crypt with a regenerating boss, Forge pit with lava eruptions) and a difficulty (easy, normal, hard, hell). Each floor reports move, kill and rest time per hero.
+- **Parties**: open a room and share the 6-character code; up to 4 heroes, +10% rewards per extra member, the room leaves by itself after 30 minutes.
+- **Shop**: dungeon coins buy speed cards and material packs, plus three weekly rotating items (same for everyone, changes every Monday 00:00 Taiwan time). Speed cards fill a separate pool used after the game's own accelerated time.
+- **Balance admin page**: every number (rewards, prices, combat, themes, rotation) is editable on the admin page with diff preview, history, rollback and a browser simulator; changes apply without a redeploy.
+
+## Dungeon development
+
+- Game code: `src/dungeon/` (vanilla ES modules, built into `evolve/main.js` with `npm run evolve`). Unit tests: `npm test`; headless integration tests: `test/it/`.
+- Server: `server/` is a Cloudflare Worker with a SQLite Durable Object. See [server/README.md](server/README.md) for local dev, deploy, admin key and the admin page.
+- Design docs (requirements, system design, test plans per phase): `design/dungeon/`.
+
+---
+
+# Evolve (original README)
 
 ## Play
 

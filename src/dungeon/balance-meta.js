@@ -16,7 +16,11 @@ export const NAMES = {
     giant: '巨人', carnivore: '肉食', heat: '炎熱', demonic: '惡魔', herbivore: '草食', omnivore: '雜食', plant: '植物',
     polar: '極地', fey: '妖精', angelic: '天使', synthetic: '合成', eldritch: '異界', avian: '鳥類', insectoid: '昆蟲',
     reptilian: '爬蟲', fungi: '真菌', sand: '沙', small: '小型', aquatic: '水生',
-    thick: '厚血', fierce: '高攻', maze: '迷宮'
+    thick: '厚血', fierce: '高攻', maze: '迷宮',
+    bard: '吟遊詩人', summoner: '召喚師', warsong: '戰歌', fortune: '幸運之歌', skeleton: '召喚骷髏', siphon: '生命虹吸',
+    random: '一般副本', colossus: '巨像墓穴', forge: '熔爐深坑',
+    arcane_pack: '粉塵包', proof_one: '勇氣之證', class_book: '職業經驗書', relic_reroll: '遺物重骰券',
+    train_pack_big: '大訓練手冊包', train: '訓練手冊', arcane: '奧術粉塵', proof: '勇氣之證'
 };
 
 export const GROUPS = [
@@ -25,6 +29,8 @@ export const GROUPS = [
     { id: 'monster', label: '怪物與副本', paths: ['dungeon.**'] },
     { id: 'combat', label: '戰鬥', paths: ['combat.**'] },
     { id: 'tilts', label: '層傾向', paths: ['tilts.**', 'tiltPool.**'] },
+    { id: 'themes', label: '副本主題', paths: ['themes.**'] },
+    { id: 'rotation', label: '輪替商店', paths: ['rotation.**'] },
     { id: 'party', label: '組隊', paths: ['party.**'] },
     { id: 'hero', label: '英雄等級', paths: ['unlockCost', 'resets.**', 'tierExp.**', 'exp.**', 'caps.**', 'capBreak.**'] },
     { id: 'class', label: '職業', paths: ['classBase', 'classMaxLevel', 'trainCost.**', 'promote.**', 'classes.**', 'skillLevels.**', 'skillCost.**'] },
@@ -37,13 +43,17 @@ export const EXCLUDE = [
     'server.**', 'party.codeChars', 'party.codeLength', 'party.joinFailsPerMinute', 'party.ticketMs', 'party.keepDays',
     'classes.*.base', 'dungeon.historyMax',
     // Phase 4b: unused by the time-based combat model (heal and protect trigger when a hero would fall).
-    'skills.*.hpBelow', 'skills.*.once'
+    'skills.*.hpBelow', 'skills.*.once',
+    // Phase 4c: whether a rotation item is an item (code decides).
+    'rotation.pool.*.item'
 ];
 
 // String fields that may be changed, with their options.
 export const ENUMS = {
     'rewards.arcaneFrom': () => Object.keys(config.dungeon.difficulty),
-    'genusStat.*': () => STATS.slice()
+    'genusStat.*': () => STATS.slice(),
+    'themes.*.floors.*': () => Object.keys(config.tilts),
+    'themes.*.arcaneFrom': () => Object.keys(config.dungeon.difficulty)
 };
 
 const MIN = 60000;
@@ -104,6 +114,20 @@ export const FIELDS = {
     'tilts.*.dmg': { label: '{1}層：怪物傷害倍率', max: 100 },
     'tilts.*.len': { label: '{1}層：路程倍率', max: 100 },
     'tiltPool.*': { label: '{1}層出現的權重（0 = 不出現）', max: 1000 },
+    // themes (phase 4c)
+    'themes.*.floors.*': { label: '{1}：第 {2} 格的層傾向（從 0 起算，最後一格是首領層）' },
+    'themes.*.regenPct': { label: '{1}：首領每秒回復（最大血量比例）', max: 1 },
+    'themes.*.eruptEvery': { label: '{1}：熔岩噴發間隔（0 = 不噴發）', unit: '模擬秒', max: 1000 },
+    'themes.*.eruptPct': { label: '{1}：熔岩噴發傷害（自己最大血量比例）', max: 1 },
+    'themes.*.bonus.train': { label: '{1}：訓練手冊倍率', max: 100 },
+    'themes.*.bonus.arcane': { label: '{1}：奧術粉塵倍率', max: 100 },
+    'themes.*.arcaneFrom': { label: '{1}：從哪個難度開始掉奧術粉塵' },
+    // weekly rotating shop (phase 4c)
+    'rotation.count': { label: '每週輪替商品數', unit: '件', int: true, max: 10 },
+    'rotation.pool.*.price': { label: '本週商品{1}價格', unit: '幣', int: true },
+    'rotation.pool.*.weekly': { label: '本週商品{1}每週限購', unit: '個', int: true, min: 1 },
+    'rotation.pool.*.weight': { label: '本週商品{1}出現權重（0 = 不出現）', max: 1000 },
+    'rotation.pool.*.mats.*': { label: '{1}內含{2}數量', int: true, min: 1 },
     // party
     'party.maxMembers': { label: '房間人數上限', unit: '人', int: true, min: 1, max: 4 },
     'party.musterMs': { label: '集結時間', unit: '分鐘', scale: MIN, int: true, min: 1000, max: 86400000 },
@@ -144,6 +168,11 @@ export const FIELDS = {
     'skills.*.atkMult': { label: '{1}：攻擊倍率', max: 100 },
     'skills.*.regen': { label: '{1}：有此值即視為祝福（效果見戰鬥分類）', max: 1 },
     'skills.*.first': { label: '{1}：每波開頭雙倍輸出的時間', unit: '模擬秒', max: 100 },
+    'skills.*.partyDps': { label: '{1}：全隊輸出倍率（光環，不疊加）', min: 1, max: 10 },
+    'skills.*.partyLuck': { label: '{1}：全隊獎勵加倍機率加成（光環，不疊加）', max: 1 },
+    'skills.*.minionHp': { label: '{1}：骷髏血量（主人最大血量比例）', min: 0.01, max: 10 },
+    'skills.*.minionDps': { label: '{1}：骷髏輸出（主人輸出比例）', max: 10 },
+    'skills.*.siphonPct': { label: '{1}：虹吸比例（造成傷害的比例轉為治療）', max: 1 },
     // relics and achievements
     'rarity.*.affixes': { label: '{1} 星遺物詞條數', int: true, max: 20 },
     'rarity.*.range.0': { label: '{1} 星遺物詞條最小值', int: true },

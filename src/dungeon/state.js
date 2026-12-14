@@ -5,7 +5,7 @@ import { hashSeed } from './rng.js';
 import { simulateExpedition } from './combat.js';
 import {
     applyExp, levelCap, trainCost, relicSlots, achievementStars, achievementBonus, finalStats,
-    makeRelic, runRewards, dayKey, weekKey
+    makeRelic, runRewards, dayKey, weekKey, rerollRelic
 } from './core.js';
 
 export const DUNGEON_VERSION = 1;
@@ -33,7 +33,9 @@ export function defaultDungeon(){
         // Phase 2: the server account bound to this save, and server item IDs already applied.
         account: null,
         migrated: false,
-        claimedItems: []
+        claimedItems: [],
+        // Phase 4c: claimed class books and relic reroll tickets not used yet ({ id, kind }).
+        tickets: []
     };
 }
 
@@ -397,6 +399,52 @@ export function settleLocalRun(g, now){
 }
 
 const CARD_OF_ITEM = { card_small: 'small', card_mid: 'mid', card_large: 'large' };
+const TICKET_KINDS = ['class_book', 'relic_reroll'];
+
+// ---- Phase 4c tickets (SD 4c section 7) ----
+
+export function ticketCount(g, kind){
+    return (g.dungeon.tickets || []).filter(t => t.kind === kind).length;
+}
+
+function takeTicket(g, kind){
+    const d = g.dungeon;
+    const i = (d.tickets || []).findIndex(t => t.kind === kind);
+    return i < 0 ? null : d.tickets.splice(i, 1)[0];
+}
+
+export function canUseClassBook(g, cls){
+    const c = g.dungeon.hero.classes[cls];
+    return !runActive(g) && !!c && c.lv < config.classMaxLevel && ticketCount(g, 'class_book') > 0;
+}
+
+// A class book raises any owned class by one level, without switching to it.
+export function useClassBook(g, cls){
+    if (!canUseClassBook(g, cls)){ return false; }
+    takeTicket(g, 'class_book');
+    g.dungeon.hero.classes[cls].lv++;
+    return true;
+}
+
+export function canReroll(g, relicId){
+    return !runActive(g) && !!findRelic(g, relicId) && ticketCount(g, 'relic_reroll') > 0;
+}
+
+// The new values come from the ticket and the relic, so reloading the page cannot pick another result.
+export function rerollPreview(g, relicId){
+    const t = (g.dungeon.tickets || []).find(x => x.kind === 'relic_reroll');
+    const r = findRelic(g, relicId);
+    return t && r ? rerollRelic(r, hashSeed(t.id, r.id)) : null;
+}
+
+export function useReroll(g, relicId){
+    if (!canReroll(g, relicId)){ return false; }
+    const next = rerollPreview(g, relicId);
+    takeTicket(g, 'relic_reroll');
+    const r = findRelic(g, relicId);
+    r.affixes = next.affixes;
+    return true;
+}
 
 // Adds claimed server items to the local card bag once each (FR-SHP-3). Returns how many were added.
 export function applyClaimedItems(g, claimed){
@@ -404,8 +452,10 @@ export function applyClaimedItems(g, claimed){
     let added = 0;
     (claimed || []).forEach(function(it){
         const card = CARD_OF_ITEM[it.kind];
-        if (!card || d.claimedItems.includes(it.id)){ return; }
-        d.cards[card]++;
+        const ticket = TICKET_KINDS.includes(it.kind);
+        if ((!card && !ticket) || d.claimedItems.includes(it.id)){ return; }
+        if (card){ d.cards[card]++; }
+        else { d.tickets.push({ id: it.id, kind: it.kind }); }
         d.claimedItems.push(it.id);
         added++;
     });
@@ -482,7 +532,7 @@ export function applyRoomLock(g, room){
 export function pushHistory(g, claimed){
     const d = g.dungeon;
     if (claimed.id && d.history.some(h => h.id === claimed.id)){ return; }
-    d.history.unshift({ id: claimed.id, t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards, party: claimed.party || null, totalMs: claimed.totalMs || 0 });
+    d.history.unshift({ id: claimed.id, t: claimed.start, diff: claimed.diff, theme: claimed.theme || 'random', cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards, party: claimed.party || null, totalMs: claimed.totalMs || 0 });
     if (d.history.length > config.dungeon.historyMax){ d.history.length = config.dungeon.historyMax; }
 }
 
@@ -490,10 +540,12 @@ export function pushHistory(g, claimed){
 export function resultHistory(r){
     const mine = r.members.find(m => m.slot === r.slot) || r.members[0];
     return {
-        id: r.id, start: r.start, diff: r.diff, cls: mine.cls, cleared: r.cleared, rewards: r.rewards, totalMs: r.totalMs || 0,
+        id: r.id, start: r.start, diff: r.diff, theme: r.theme || 'random', cls: mine.cls, cleared: r.cleared, rewards: r.rewards, totalMs: r.totalMs || 0,
         floors: r.floors.map(f => ({
             floor: f.floor, tilt: f.tilt, win: f.win, move: f.move, kill: f.kill, rest: f.rest,
-            dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken, down: f.heroes[r.slot].down, lucky: f.heroes[r.slot].lucky
+            dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken, down: f.heroes[r.slot].down, lucky: f.heroes[r.slot].lucky,
+            boss: !!f.boss, mech: f.mech || null,
+            minionTaken: f.heroes[r.slot].minionTaken, siphon: f.heroes[r.slot].siphon
         })),
         party: r.members.length > 1 ? r.members.map(m => ({ name: m.name, cls: m.cls })) : null
     };

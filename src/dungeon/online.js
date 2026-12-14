@@ -161,10 +161,10 @@ export function retry(){
     return action(() => syncNow());
 }
 
-export function startRunOnline(diff){
+export function startRunOnline(diff, theme = 'random'){
     return action(async () => {
         if (state.runActive(global)){ return false; }
-        const r = await api('POST', '/v1/runs', { account: account(), body: { reqId: newReqId(), diff, snapshot: state.runSnapshot(global) } });
+        const r = await api('POST', '/v1/runs', { account: account(), body: { reqId: newReqId(), diff, theme, snapshot: state.runSnapshot(global) } });
         if (!r.ok){ return fail(r); }
         applyMe(r.body);
         return true;
@@ -186,10 +186,10 @@ export function seeResultsOnline(ids){
 
 // ---- rooms (phase 3) ----
 
-export function createRoomOnline(diff){
+export function createRoomOnline(diff, theme = 'random'){
     return action(async () => {
         if (state.runActive(global)){ return false; }
-        const r = await api('POST', '/v1/rooms', { account: account(), body: { reqId: newReqId(), diff, snapshot: state.runSnapshot(global) } });
+        const r = await api('POST', '/v1/rooms', { account: account(), body: { reqId: newReqId(), diff, theme, snapshot: state.runSnapshot(global) } });
         if (!r.ok){ return fail(r); }
         applyMe(r.body);
         return true;

@@ -12,6 +12,12 @@ export const PRESETS = {
     full: {
         label: '4 人滿級',
         heroes: ['knight', 'priest', 'elementalist', 'archer'].map(cls => ({ cls, lv: 20, relic: 40, ach: 30 }))
+    },
+    // Phase 4c.
+    summoner: { label: '召喚師單人', heroes: [{ cls: 'summoner', lv: 20, relic: 20, ach: 10 }] },
+    bard4: {
+        label: '4 人含吟遊詩人',
+        heroes: ['knight', 'priest', 'elementalist', 'bard'].map(cls => ({ cls, lv: 20, relic: 40, ach: 30 }))
     }
 };
 
@@ -27,7 +33,7 @@ export function simHero(h, cfg){
 export function newAcc(input, cfg){
     const n = cfg.dungeon.floors;
     return {
-        runs: 0, cleared: 0, floors: 0, downs: 0, ms: 0, doubled: 0,
+        runs: 0, cleared: 0, floors: 0, downs: 0, ms: 0, doubled: 0, bossFights: 0, regen: 0, erupt: 0,
         floorWins: new Array(n).fill(0),
         floorTimes: Array.from({ length: n }, () => ({ n: 0, move: 0, kill: 0, rest: 0 })),
         rewards: { coins: 0, train: 0, arcane: 0, proof: 0 },
@@ -42,7 +48,7 @@ export function simChunk(acc, input, cfg, from, to){
     const bonus = partyBonus(members, cfg);
     const open = { bonus, dailyCoins: -1e12, clearedToday: true };
     for (let seed = from; seed < to; seed++){
-        const r = simulateExpedition(acc.snaps, input.diff, seed, cfg);
+        const r = simulateExpedition(acc.snaps, input.diff, seed, cfg, { theme: input.theme || 'random' });
         acc.runs++;
         acc.ms += r.totalMs;
         if (r.cleared){ acc.cleared++; }
@@ -51,6 +57,11 @@ export function simChunk(acc, input, cfg, from, to){
             const t = acc.floorTimes[i];
             t.n++; t.move += f.move; t.kill += f.kill; t.rest += f.rest;
             f.heroes.forEach(h => { if (h.down){ acc.downs++; } });
+            if (f.mech){
+                acc.bossFights++;
+                acc.regen += f.mech.regen || 0;
+                acc.erupt += f.mech.erupt || 0;
+            }
         });
         for (let slot = 0; slot < members; slot++){
             const rw = runRewards(r, slot, input.diff, open, cfg);
@@ -75,6 +86,11 @@ export function simSummary(acc, cfg){
         avgMinutes: avgMs / 60000,
         floorTimes: acc.floorTimes.map(t => t.n ? { move: t.move / t.n, kill: t.kill / t.n, rest: t.rest / t.n } : null),
         coinsPerHour: avgMs > 0 ? rewards.coins / (avgMs / 3600000) : 0,
+        trainPerHour: avgMs > 0 ? rewards.train / (avgMs / 3600000) : 0,
+        arcanePerHour: avgMs > 0 ? rewards.arcane / (avgMs / 3600000) : 0,
+        bossFights: acc.bossFights / n,
+        avgRegen: acc.bossFights ? acc.regen / acc.bossFights : 0,
+        avgErupt: acc.bossFights ? acc.erupt / acc.bossFights : 0,
         avgDoubled: acc.doubled / n,
         roles: cfg ? [...new Set(acc.snaps.flatMap(s => roles(s, cfg)))] : [],
         rewards

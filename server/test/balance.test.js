@@ -154,7 +154,7 @@ describe('balance in play', () => {
         await call('POST', '/v1/shop/buy', { auth: p, body: { reqId: rid(), item: 'card_small' } });
         const m = await call('GET', '/v1/me', { auth: p });
         expect(m.body.wallet.coins).toBe(975);
-        expect(m.body.shop.find(s => s.id === 'card_small').price).toBe(25);
+        expect(m.body.shop.perm.find(s => s.id === 'card_small').price).toBe(25);
     });
 
     it('SV-BAL-8 training and skills use the new costs', async () => {

@@ -1,6 +1,6 @@
 // Pure dungeon calculations. Nothing in this file may read or write the game's `global` object (SA NFR-3).
 import { config, STATS } from './config.js';
-import { makeRng, rangeInt, pick } from './rng.js';
+import { makeRng, rangeInt, pick, hashSeed } from './rng.js';
 
 // ---- Hero experience and level ----
 
@@ -105,12 +105,19 @@ export function statCaps(cfg = config){
 
 // ---- Rewards ----
 
-// Rewards of one member for the floors that were won (SD 4b section 6). A floor where this member was lucky
-// pays double; the daily first clear never doubles. `bonus` is the party bonus, applied after doubling and
-// before the daily coin cap. `dailyCoins` is what was already earned today.
+// Rewards of one member for the floors that were won (SD 4b section 6, SD 4c section 5). A floor where this
+// member was lucky pays double; the daily first clear never doubles. A theme multiplies training manuals and
+// arcane dust and may drop dust from an easier difficulty. `bonus` is the party bonus, applied after doubling
+// and before the daily coin cap. Fractions are rounded down once, at the end. `dailyCoins` is what was
+// already earned today.
 export function runRewards(result, slot, diff, { dailyCoins = 0, clearedToday = false, bonus = 1 } = {}, cfg = config){
     const m = cfg.dungeon.difficulty[diff];
     const r = cfg.rewards;
+    const theme = result.theme && cfg.themes ? cfg.themes[result.theme] : null;
+    const tb = theme && theme.bonus ? theme.bonus : {};
+    const trainX = tb.train !== undefined ? tb.train : 1, arcaneX = tb.arcane !== undefined ? tb.arcane : 1;
+    const arcaneFrom = theme && theme.arcaneFrom ? theme.arcaneFrom : r.arcaneFrom;
+    const fromM = cfg.dungeon.difficulty[arcaneFrom] !== undefined ? cfg.dungeon.difficulty[arcaneFrom] : cfg.dungeon.difficulty[r.arcaneFrom];
     const out = { coins: 0, train: 0, arcane: 0, proof: 0, firstClear: false, doubled: 0 };
     result.floors.forEach(function(f){
         if (!f.win){ return; }
@@ -118,8 +125,8 @@ export function runRewards(result, slot, diff, { dailyCoins = 0, clearedToday = 
         const x = hero && hero.lucky ? 2 : 1;
         if (x > 1){ out.doubled++; }
         out.coins += r.floorCoins * m * x;
-        out.train += r.floorTrain * m * x;
-        if (m >= cfg.dungeon.difficulty[r.arcaneFrom]){ out.arcane += x; }
+        out.train += r.floorTrain * m * trainX * x;
+        if (m >= fromM){ out.arcane += arcaneX * x; }
         if (f.boss){
             out.coins += r.bossCoins * m * x;
             out.proof += r.bossProof * x;
@@ -129,12 +136,51 @@ export function runRewards(result, slot, diff, { dailyCoins = 0, clearedToday = 
         out.coins += r.firstClear;
         out.firstClear = true;
     }
-    if (bonus !== 1){
-        const pct = Math.round(bonus * 100);
-        ['coins', 'train', 'arcane', 'proof'].forEach(k => { out[k] = Math.floor(out[k] * pct / 100); });
-    }
+    const pct = Math.round(bonus * 100);
+    ['coins', 'train', 'arcane', 'proof'].forEach(k => { out[k] = Math.floor(out[k] * pct / 100 + 1e-9); });
     out.coins = Math.max(0, Math.min(out.coins, r.dailyCap - dailyCoins));
     return out;
+}
+
+// ---- Weekly rotating shop (SD 4c section 6.3) ----
+
+// The items on sale in a week: the pinned list when every item of it is still in the pool, otherwise
+// `rotation.count` items drawn by weight without repeats from a seed made of the week.
+export function weekRotation(week, cfg = config, pinned = null){
+    const pool = (cfg.rotation && cfg.rotation.pool) || {};
+    if (Array.isArray(pinned) && pinned.length && pinned.every(id => pool[id])){ return pinned.slice(); }
+    const rng = makeRng(hashSeed('rotation', week));
+    const left = Object.keys(pool).filter(id => (pool[id].weight || 0) > 0);
+    const out = [];
+    const count = Math.max(0, Math.floor(cfg.rotation ? cfg.rotation.count : 0));
+    while (out.length < count && left.length){
+        const total = left.reduce((a, id) => a + pool[id].weight, 0);
+        let x = rng() * total, idx = left.length - 1;
+        for (let i = 0; i < left.length; i++){
+            x -= pool[left[i]].weight;
+            if (x < 0){ idx = i; break; }
+        }
+        out.push(left.splice(idx, 1)[0]);
+    }
+    return out;
+}
+
+// Monday 00:00 Taipei time after `t` (when the next rotation happens).
+export function nextWeekStartTW(t){
+    const s = new Date(t + TW_OFFSET);
+    const day = s.getUTCDay() || 7;
+    const monday = Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), s.getUTCDate() + 8 - day);
+    return monday - TW_OFFSET;
+}
+
+// Relic reroll ticket (SD 4c section 7.2): every affix keeps its stat and gets a new value in its rarity range.
+export function rerollRelic(relic, seed, cfg = config){
+    const rng = makeRng(seed);
+    const rar = cfg.rarity[relic.rarity];
+    return {
+        ...relic,
+        affixes: relic.affixes.map(a => ({ s: a.s, v: rangeInt(rng, rar.range[0], rar.range[1]) }))
+    };
 }
 
 // ---- Dates for daily / weekly limits ----
