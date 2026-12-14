@@ -7,7 +7,8 @@ import { runRewards, statCaps, partyBonus } from '../../src/dungeon/core.js';
 
 const T0 = Date.UTC(2026, 11, 14, 4, 0, 0);   // 2026-12-14 12:00 Taiwan (Monday)
 const MIN = 60000;
-const FLOOR = config.dungeon.floorMs;
+// Every expedition is over by the run time limit (phase 4b).
+const RUN = config.combat.runLimitMs + 1000;
 let ipSeq = 1, reqSeq = 1;
 
 async function call(method, path, { body, auth, now = T0, admin } = {}){
@@ -158,7 +159,7 @@ describe('settlement', () => {
     it('SV-SET-1/3/5 the alarm alone pays every member once, with the party bonus', async () => {
         const t = T0 + 2 * 3600000;
         const { ps, room } = await fullRoom(3, t);
-        const end = t + 6 * FLOOR;
+        const end = t + RUN;
         let result;
         await runInDurableObject(stub(), (inst) => {
             result = JSON.parse(inst.sql.exec('SELECT result FROM rooms WHERE id = ?', room.id).toArray()[0].result);
@@ -167,10 +168,10 @@ describe('settlement', () => {
             const tx = inst.sql.exec("SELECT account_id, coins FROM transactions WHERE reason = 'run' AND ref = ?", room.id).toArray();
             expect(tx).toHaveLength(3);
         });
-        const expected = runRewards(result, 'normal', { bonus: partyBonus(3) });
         for (const p of ps){
             const r = await me(p, end + 2000);
-            expect(r.body.wallet.coins).toBe(expected.coins);
+            const slot = r.body.results[0].slot;
+            expect(r.body.wallet.coins).toBe(runRewards(result, slot, 'normal', { bonus: partyBonus(3) }).coins);
             expect(r.body.room).toBeNull();
             expect(r.body.results).toHaveLength(1);
             expect(r.body.results[0].members).toHaveLength(3);
@@ -180,7 +181,7 @@ describe('settlement', () => {
     it('SV-SET-2 later requests do not pay twice', async () => {
         const t = T0 + 3 * 3600000;
         const { ps } = await fullRoom(2, t);
-        const end = t + 6 * FLOOR;
+        const end = t + RUN;
         const c1 = (await me(ps[0], end)).body.wallet.coins;
         const c2 = (await me(ps[0], end + MIN)).body.wallet.coins;
         expect(c2).toBe(c1);
@@ -198,7 +199,7 @@ describe('settlement', () => {
         const room = await openRoom(rich, 'normal', t);
         await join(poor, room.code, t);
         await call('POST', '/v1/rooms/start', { auth: rich, body: {}, now: t });
-        const end = t + 6 * FLOOR;
+        const end = t + RUN;
         const a = (await me(rich, end)).body.results[0].rewards.coins;
         const b = (await me(poor, end)).body.results[0].rewards.coins;
         expect(a).toBe(10);
@@ -209,7 +210,7 @@ describe('settlement', () => {
         const t = T0 + 5 * 3600000;
         const { ps, room } = await fullRoom(1, t);
         await call('POST', '/v1/rooms/start', { auth: ps[0], body: {}, now: t });   // too_few, starts at muster end instead
-        const end = t + config.party.musterMs + 6 * FLOOR;
+        const end = t + config.party.musterMs + RUN;
         expect((await me(ps[0], end)).body.results).toHaveLength(1);
         let r = await call('POST', '/v1/results/seen', { auth: ps[0], body: { ids: [room.id] }, now: end });
         expect(r.body.results).toHaveLength(0);
@@ -255,7 +256,9 @@ describe('live', () => {
         await call('POST', '/v1/rooms/start', { auth: a, body: {}, now: t });
         await settle();
         la.msgs.length = 0;
-        await me(b, t + FLOOR + 10);   // any request runs the tick: floor 1 revealed
+        const first = (await me(b, t)).body.room.nextAt;
+        la.msgs.length = 0;
+        await me(b, first + 10);   // any request runs the tick: floor 1 revealed
         await settle();
         expect(la.msgs.some(m => m.me.room && m.me.room.revealed === 1)).toBe(true);
         expect(lo.msgs).toHaveLength(0);
@@ -291,7 +294,7 @@ describe('admin and upgrade', () => {
             inst.migrateRuns();
             expect(inst.sql.exec('SELECT COUNT(*) AS n FROM rooms WHERE id = ?', 'r_00000000000000aa').toArray()[0].n).toBe(1);
         });
-        const r = await me(a, t + 6 * FLOOR);
+        const r = await me(a, t + RUN);
         expect(r.body.results).toHaveLength(1);
         expect(r.body.wallet.coins).toBeGreaterThan(0);
     });

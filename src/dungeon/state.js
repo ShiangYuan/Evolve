@@ -2,9 +2,10 @@
 // so it can be tested with a fake object. Actions return false (and change nothing) when not allowed.
 import { config } from './config.js';
 import { hashSeed } from './rng.js';
+import { simulateExpedition } from './combat.js';
 import {
     applyExp, levelCap, trainCost, relicSlots, achievementStars, achievementBonus, finalStats,
-    makeRelic, simulateRun, runRewards, dayKey, weekKey
+    makeRelic, runRewards, dayKey, weekKey
 } from './core.js';
 
 export const DUNGEON_VERSION = 1;
@@ -272,7 +273,7 @@ export function startRun(g, diff, now){
     if (!canStartRun(g, diff)){ return false; }
     const snapshot = heroSnapshot(g);
     const seed = hashSeed(now, g.seed, g.dungeon.history.length);
-    const result = simulateRun(snapshot, diff, seed);
+    const result = simulateExpedition([snapshot], diff, seed);
     g.dungeon.run = { diff, start: now, seed, snapshot, result, revealed: 0, done: false, rewards: null };
     return true;
 }
@@ -282,7 +283,7 @@ export function tickRun(g, now){
     const run = g.dungeon.run;
     if (!run || run.done || run.server){ return []; }
     const total = run.result.floors.length;
-    const target = Math.min(total, Math.floor((now - run.start) / config.dungeon.floorMs));
+    const target = run.result.floors.filter(f => f.endMs <= now - run.start).length;
     const revealed = [];
     while (run.revealed < target){
         revealed.push(run.result.floors[run.revealed]);
@@ -290,7 +291,7 @@ export function tickRun(g, now){
     }
     if (run.revealed >= total){
         refreshPeriods(g, now);
-        run.rewards = runRewards(run.result, run.diff, { dailyCoins: g.dungeon.daily.coins, clearedToday: g.dungeon.daily.cleared });
+        run.rewards = runRewards(run.result, 0, run.diff, { dailyCoins: g.dungeon.daily.coins, clearedToday: g.dungeon.daily.cleared });
         run.done = true;
     }
     return revealed;
@@ -391,7 +392,7 @@ export function applyAccount(g, account){
 export function settleLocalRun(g, now){
     const run = g.dungeon.run;
     if (!run || run.server){ return false; }
-    tickRun(g, run.start + config.dungeon.floorMs * run.result.floors.length);
+    tickRun(g, run.start + (run.result.totalMs || 0));
     return claimRun(g, now);
 }
 
@@ -481,7 +482,7 @@ export function applyRoomLock(g, room){
 export function pushHistory(g, claimed){
     const d = g.dungeon;
     if (claimed.id && d.history.some(h => h.id === claimed.id)){ return; }
-    d.history.unshift({ id: claimed.id, t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards, party: claimed.party || null });
+    d.history.unshift({ id: claimed.id, t: claimed.start, diff: claimed.diff, cls: claimed.cls, floors: claimed.floors, cleared: claimed.cleared, rewards: claimed.rewards, party: claimed.party || null, totalMs: claimed.totalMs || 0 });
     if (d.history.length > config.dungeon.historyMax){ d.history.length = config.dungeon.historyMax; }
 }
 
@@ -489,8 +490,11 @@ export function pushHistory(g, claimed){
 export function resultHistory(r){
     const mine = r.members.find(m => m.slot === r.slot) || r.members[0];
     return {
-        id: r.id, start: r.start, diff: r.diff, cls: mine.cls, cleared: r.cleared, rewards: r.rewards,
-        floors: r.floors.map(f => ({ floor: f.floor, win: f.win, rounds: f.rounds, dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken })),
+        id: r.id, start: r.start, diff: r.diff, cls: mine.cls, cleared: r.cleared, rewards: r.rewards, totalMs: r.totalMs || 0,
+        floors: r.floors.map(f => ({
+            floor: f.floor, tilt: f.tilt, win: f.win, move: f.move, kill: f.kill, rest: f.rest,
+            dealt: f.heroes[r.slot].dealt, taken: f.heroes[r.slot].taken, down: f.heroes[r.slot].down, lucky: f.heroes[r.slot].lucky
+        })),
         party: r.members.length > 1 ? r.members.map(m => ({ name: m.name, cls: m.cls })) : null
     };
 }

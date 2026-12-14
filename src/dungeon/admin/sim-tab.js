@@ -8,6 +8,8 @@ import { NAMES } from '../balance-meta.js';
 const CHUNK = 50;
 const pct = v => `${Math.round(v * 100)}%`;
 const num = v => fmtNum(Math.round(v * 100) / 100);
+const ROLE = { tank: '坦克', healer: '治療', dps: '輸出', scout: '斥候' };
+const secs = v => String(Math.round(v));
 
 async function runOne(input, cfg){
     const acc = newAcc(input, cfg);
@@ -15,7 +17,7 @@ async function runOne(input, cfg){
         simChunk(acc, input, cfg, s, Math.min(input.runs + 1, s + CHUNK));
         await new Promise(r => setTimeout(r, 0));
     }
-    return simSummary(acc);
+    return simSummary(acc, cfg);
 }
 
 export function simTab(root){
@@ -62,7 +64,11 @@ export function simTab(root){
         const rows = [
             ['通關率', s => pct(s.clearRate), (a, b) => `${b.clearRate >= a.clearRate ? '+' : ''}${Math.round((b.clearRate - a.clearRate) * 100)}%`],
             ['平均通過層數', s => num(s.avgFloors), (a, b) => sign(b.avgFloors - a.avgFloors)],
-            ['平均回合數', s => num(s.avgRounds), (a, b) => sign(b.avgRounds - a.avgRounds)],
+            ['隊伍角色', s => s.roles.map(x => ROLE[x] || x).join('、'), null],
+            ['平均副本時間（分鐘）', s => num(s.avgMinutes), (a, b) => sign(b.avgMinutes - a.avgMinutes)],
+            ['每小時獎勵（幣，每人）', s => num(s.coinsPerHour), (a, b) => sign(b.coinsPerHour - a.coinsPerHour)],
+            ['每人平均加倍層數', s => num(s.avgDoubled), (a, b) => sign(b.avgDoubled - a.avgDoubled)],
+            ['每層時間（移動/擊殺/休息，模擬秒）', s => s.floorTimes.map((t, i) => t ? `${i + 1}: ${secs(t.move)}/${secs(t.kill)}/${secs(t.rest)}` : `${i + 1}: —`).join('　'), null],
             ['平均倒下人次', s => num(s.avgDowns), (a, b) => sign(b.avgDowns - a.avgDowns)],
             ['每層勝率', s => s.floorWinRate.map((r, i) => `${i + 1}:${pct(r)}`).join(' '), null],
             ['每人平均幣', s => num(s.rewards.coins), (a, b) => sign(b.rewards.coins - a.rewards.coins)],
@@ -73,7 +79,7 @@ export function simTab(root){
         out.append(h('table', { class: 'sim-result' },
             h('thead', {}, h('tr', {}, h('th', {}, ''), cols.map(c => h('th', {}, c.label)), res.length > 1 ? h('th', {}, '差異') : null)),
             h('tbody', {}, rows.map(([label, f, d]) => h('tr', {}, h('td', {}, label), res.map(s => h('td', {}, f(s))), res.length > 1 ? h('td', {}, d ? d(res[0], res[1]) : '') : null)))),
-            h('p', { class: 'muted' }, `${input.runs} 場 × ${cols.length} 個版本，${ms} 毫秒。獎勵含多人加成，不含每日首次通關與每日上限的累計。`,
+            h('p', { class: 'muted' }, `${input.runs} 場 × ${cols.length} 個版本，${ms} 毫秒。獎勵含幸運加倍與多人加成，不含每日首次通關與每日上限。真實時間 = 模擬秒 × 時間倍率。`,
                 changes.length && !usable ? ' 編輯中有錯誤欄位，只模擬已存檔版本。' : ''));
     }
 

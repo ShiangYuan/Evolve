@@ -129,7 +129,7 @@ export function autoSync(now, tabOpen){
         return;
     }
     const run = session.me && session.me.room;
-    const floorDue = run && run.state === 'running' && now >= run.start + (run.revealed + 1) * run.floorMs + 1000;
+    const floorDue = run && run.state === 'running' && run.nextAt && now >= run.nextAt + 1000;
     const musterDue = run && run.state === 'gathering' && now >= run.musterEnd + 1000;
     live.ensure(tabOpen);
     const stale = now - session.lastSync >= config.server.syncMs;

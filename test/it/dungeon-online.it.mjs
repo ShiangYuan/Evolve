@@ -1,7 +1,7 @@
 // Integration test for the phase 2 online dungeon (test plan section IT-ON).
 // Runs the built game in headless Chromium against a local dungeon server (wrangler dev).
 //
-//   cd server && npm run dev            # needs .dev.vars with ADMIN_KEY=dev-admin, TEST_MODE=1, TEST_FLOOR_MS=3000
+//   cd server && npm run dev            # needs .dev.vars with ADMIN_KEY=dev-admin, TEST_MODE=1, TEST_TIME_SCALE=0.2
 //   npm run build && node test/it/dungeon-online.it.mjs
 //
 // Options (environment variables):
@@ -222,15 +222,18 @@ await step('IT-ON-3 a run is resolved on the server and pays into the wallet', a
     await page.click('#mTabDungeon #dungeonRun .dungeonSoloStart');
     await page.waitForSelector('#mTabDungeon #dungeonRun progress', { timeout: 10000 });
     let s = await waitSave(page, x => x.dungeon.run && x.dungeon.run.server);
-    // TEST_FLOOR_MS shortens floors; the tab syncs when a floor is due.
+    // TEST_TIME_SCALE shortens floors; the tab syncs when a floor is due.
     // Phase 3: the run pays out by itself; the result waits for "Got it".
     await page.waitForSelector('#mTabDungeon #dungeonRun .dungeonResult', { timeout: 90000 });
     await page.screenshot({ path: path.join(OUT, 'run-done-en.png') });
     await page.click('#mTabDungeon #dungeonRun .dungeonSeen');
     s = await waitSave(page, x => x.dungeon.history.length === 1 && !x.dungeon.run, 15000);
+    // A level 1 hero may lose floor 1 in the phase 4b combat model, so the payment can be zero.
+    const h = s.dungeon.history[0];
+    assert.ok(h.floors.length >= 1 && h.totalMs > 0, 'result in the history');
     const list = await adminApi('GET', '/admin/accounts');
     const a = list.find(x => x.id === account.id);
-    assert.ok(a.coins > 0 || a.train > 0, 'wallet paid');
+    assert.ok(a.coins >= h.rewards.coins && a.train >= h.rewards.train, 'wallet paid');
 });
 
 await step('IT-ON-4 buying a card makes a pending item, claiming adds it to the save', async () => {

@@ -202,13 +202,15 @@ test('ST-DGN-3/4 floors reveal over time, then claim', () => {
     assert.ok(st.startRun(g, 'normal', T0));
     const total = g.dungeon.run.result.floors.length;
     assert.equal(st.tickRun(g, T0).length, 0);
-    assert.equal(st.tickRun(g, T0 + 2 * 60000).length, 1);
-    assert.equal(st.claimRun(g, T0 + 2 * 60000), false);
-    st.tickRun(g, T0 + 20 * 60000);
+    const first = g.dungeon.run.result.floors[0].endMs;
+    assert.equal(st.tickRun(g, T0 + first - 1).length, 0);
+    assert.equal(st.tickRun(g, T0 + first).length, 1);
+    if (total > 1){ assert.equal(st.claimRun(g, T0 + first), false); }
+    st.tickRun(g, T0 + 60 * 60000);
     assert.equal(g.dungeon.run.revealed, total);
     assert.ok(g.dungeon.run.done);
     const rw = g.dungeon.run.rewards;
-    assert.ok(st.claimRun(g, T0 + 20 * 60000));
+    assert.ok(st.claimRun(g, T0 + 60 * 60000));
     assert.equal(g.dungeon.run, null);
     assert.equal(g.dungeon.coins, rw.coins);
     assert.equal(g.dungeon.mats.train, rw.train);

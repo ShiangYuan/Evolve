@@ -3,7 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { exports } from 'cloudflare:workers';
 import { runInDurableObject, env } from 'cloudflare:test';
 import { config } from '../../src/dungeon/config.js';
-import { simulateRun, classStats, trainCost } from '../../src/dungeon/core.js';
+import { runRewards, classStats, trainCost } from '../../src/dungeon/core.js';
+import { simulateExpedition } from '../../src/dungeon/combat.js';
 
 const T0 = Date.UTC(2026, 11, 11, 4, 0, 0);   // 2026-12-11 12:00 Taiwan (Friday)
 const MIN = 60000, DAY = 86400000;
@@ -156,21 +157,29 @@ describe('runs', () => {
         expect(r.body.run.floors).toEqual([]);
         const dup = await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'normal', snapshot: strong } });
         expect(dup.body.error).toBe('run_active');
-        r = await call('GET', '/v1/me', { auth, now: T0 + 2 * MIN + 10000 });
+        const first = r.body.run.nextAt;
+        expect(first).toBeGreaterThan(T0);
+        expect(r.body.run.endAt).toBeGreaterThan(first);
+        r = await call('GET', '/v1/me', { auth, now: first });
         expect(r.body.run.revealed).toBe(1);
         expect(r.body.run.floors).toHaveLength(1);
-        expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 3 * MIN })).body.error).toBe('run_not_done');
+        expect(r.body.run.floors[0].endMs).toBe(first - T0);
+        expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: first + 1 })).body.error).toBe('run_not_done');
         // Phase 3: the run pays out by itself when the last floor is revealed; "claim" only marks it seen.
-        r = await call('GET', '/v1/me', { auth, now: T0 + 20 * MIN });
+        r = await call('GET', '/v1/me', { auth, now: T0 + 31 * MIN });
         expect(r.body.run).toBeNull();
-        expect(r.body.wallet.coins).toBe(5 * 10 + 50 + 100);
         expect(r.body.results).toHaveLength(1);
-        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 20 * MIN });
+        const res = r.body.results[0];
+        const paid = runRewards(res, res.slot, 'normal', {}).coins;
+        expect(paid).toBeGreaterThanOrEqual(5 * 10 + 50 + 100);
+        expect(r.body.wallet.coins).toBe(paid);
+        expect(res.rewards.doubled).toBe(res.floors.filter(f => f.heroes[res.slot].lucky).length);
+        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 31 * MIN });
         expect(r.status).toBe(200);
-        expect(r.body.wallet.coins).toBe(5 * 10 + 50 + 100);
+        expect(r.body.wallet.coins).toBe(paid);
         expect(r.body.claimed.cleared).toBe(true);
         expect(r.body.results).toHaveLength(0);
-        expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 21 * MIN })).status).toBe(409);
+        expect((await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: T0 + 32 * MIN })).status).toBe(409);
     });
 
     it('SV-RUN-7 server result equals the client simulation', async () => {
@@ -180,10 +189,7 @@ describe('runs', () => {
         const stub = env.LEDGER.get(env.LEDGER.idFromName('ledger'));
         await runInDurableObject(stub, (inst) => {
             const row = inst.sql.exec('SELECT r.seed, r.result FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.account_id = ?', auth.id).toArray()[0];
-            const solo = simulateRun(snap, 'hard', row.seed);
-            const got = JSON.parse(row.result);
-            expect(got.cleared).toBe(solo.cleared);
-            expect(got.floors.map(f => [f.win, f.rounds, f.heroes[0].dealt, f.heroes[0].taken])).toEqual(solo.floors.map(f => [f.win, f.rounds, f.dealt, f.taken]));
+            expect(JSON.parse(row.result)).toEqual(simulateExpedition([snap], 'hard', row.seed));
         });
     });
 
@@ -217,12 +223,15 @@ describe('runs', () => {
         const { auth } = await newAccount();
         const before = Date.UTC(2026, 11, 11, 15, 40);   // 23:40 Taiwan
         await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'normal', snapshot: strong }, now: before });
-        let r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: before + 11 * MIN });   // 23:51
-        expect(r.body.wallet.coins).toBe(200);
+        let r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: before + 18 * MIN });   // 23:58
+        expect(r.body.claimed.rewards.firstClear).toBe(true);
+        const day1 = r.body.wallet.coins;
+        expect(day1).toBe(r.body.claimed.rewards.coins);
         const after = Date.UTC(2026, 11, 11, 16, 1);     // 00:01 Taiwan next day
         await call('POST', '/v1/runs', { auth, body: { reqId: rid(), diff: 'normal', snapshot: strong }, now: after });
-        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: after + 11 * MIN });
-        expect(r.body.wallet.coins).toBe(400);
+        r = await call('POST', '/v1/runs/claim', { auth, body: { reqId: rid() }, now: after + 18 * MIN });
+        expect(r.body.claimed.rewards.firstClear).toBe(true);
+        expect(r.body.wallet.coins).toBe(day1 + r.body.claimed.rewards.coins);
     });
 });
 

@@ -9,12 +9,12 @@ Cloudflare Workers + 一個 SQLite Durable Object（`Ledger`）。保存帳號�
 ```sh
 cd server
 npm install
-printf 'ADMIN_KEY=dev-admin\nIP_SALT=dev-salt\nTEST_MODE=1\nTEST_FLOOR_MS=3000\nTEST_MUSTER_MS=20000\n' > .dev.vars   # 不進 repo
+printf 'ADMIN_KEY=dev-admin\nIP_SALT=dev-salt\nTEST_MODE=1\nTEST_TIME_SCALE=0.2\nTEST_MUSTER_MS=20000\n' > .dev.vars   # 不進 repo
 npm run dev          # http://127.0.0.1:8787
 npm test             # 後端測試
 ```
 
-遊戲連本機伺服器：在瀏覽器主控台執行 `localStorage.dungeonServer = 'http://127.0.0.1:8787'` 後重新整理；頁面須由 `http://localhost:8000` 或 `http://localhost:8123` 開啟（CORS 白名單）。`TEST_FLOOR_MS`、`TEST_MUSTER_MS` 只在 `TEST_MODE=1` 時生效，讓每層 3 秒、集結 20 秒。
+遊戲連本機伺服器：在瀏覽器主控台執行 `localStorage.dungeonServer = 'http://127.0.0.1:8787'` 後重新整理；頁面須由 `http://localhost:8000` 或 `http://localhost:8123` 開啟（CORS 白名單）。`TEST_TIME_SCALE`、`TEST_MUSTER_MS` 只在 `TEST_MODE=1` 時生效：1 模擬秒 = 0.2 真實秒（正式是 4），集結 20 秒。
 
 整合測試（另開終端機先 `npm run dev`）：
 
