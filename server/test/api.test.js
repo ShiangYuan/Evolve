@@ -344,3 +344,28 @@ describe('admin and security', () => {
         expect(last.status).toBe(429);
     });
 });
+
+describe('admin purge', () => {
+    it('SV-ADM-PURGE deletes accounts created before a cutoff with their data', async () => {
+        const T = T0 + 30 * DAY;
+        const old1 = await newAccount({ now: T });
+        const old2 = await newAccount({ now: T });
+        await grant(old1.auth, { coins: 500 });
+        const fresh = await newAccount({ now: T + 10 * MIN });
+        const before = T + 5 * MIN;
+        const dry = await call('POST', '/admin/purge-accounts', { body: { before, dry_run: true }, admin: 'test-admin', now: T + 20 * MIN });
+        expect(dry.status).toBe(200);
+        expect(dry.body.backup.accounts.map(a => a.id)).toEqual(expect.arrayContaining([old1.auth.id, old2.auth.id]));
+        expect(dry.body.backup.accounts.map(a => a.id)).not.toContain(fresh.auth.id);
+        expect((await call('GET', '/v1/me', { auth: old1.auth, now: T + 20 * MIN })).status).toBe(200);
+        const r = await call('POST', '/admin/purge-accounts', { body: { before }, admin: 'test-admin', now: T + 20 * MIN });
+        expect(r.status).toBe(200);
+        expect(r.body.counts.accounts).toBe(dry.body.counts.accounts);
+        expect(r.body.backup.wallets.some(w => w.account_id === old1.auth.id && w.coins >= 500)).toBe(true);
+        expect((await call('GET', '/v1/me', { auth: old1.auth, now: T + 20 * MIN })).status).toBe(401);
+        expect((await call('GET', '/v1/me', { auth: fresh.auth, now: T + 20 * MIN })).status).toBe(200);
+        const list = await call('GET', '/admin/accounts', { admin: 'test-admin' });
+        expect(list.body.map(a => a.id)).not.toContain(old2.auth.id);
+        expect((await call('POST', '/admin/purge-accounts', { body: {}, admin: 'test-admin' })).status).toBe(400);
+    });
+});
