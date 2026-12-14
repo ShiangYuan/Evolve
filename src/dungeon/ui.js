@@ -5,7 +5,7 @@ import { loc } from '../locale.js';
 import { vBind, clearElement, gameLoop } from '../functions.js';
 import { races } from '../races.js';
 import { config, STATS } from './config.js';
-import { expNeeded, trainCost, relicSlots } from './core.js';
+import { expNeeded, trainCost, relicSlots, wholeAmount } from './core.js';
 import { themeIds, combatUnit } from './combat.js';
 import * as state from './state.js';
 import { session } from './net.js';
@@ -102,9 +102,9 @@ const template = `
         <div class="dungeonBox">
             <h3 class="dungeonHead has-text-warning">{{ 'dungeon_sec_mats' | t }}</h3>
             <div v-if="wallet()" class="dungeonGrid dungeonMats">
-                <span class="has-text-advanced">{{ 'dungeon_res_train' | t }}</span><span>{{ wallet().train }}</span>
-                <span class="has-text-advanced">{{ 'dungeon_res_arcane' | t }}</span><span>{{ wallet().arcane }}</span>
-                <span class="has-text-advanced">{{ 'dungeon_res_proof' | t }}</span><span>{{ wallet().proof }}</span>
+                <span class="has-text-advanced">{{ 'dungeon_res_train' | t }}</span><span>{{ wallet().train | whole }}</span>
+                <span class="has-text-advanced">{{ 'dungeon_res_arcane' | t }}</span><span>{{ wallet().arcane | whole }}</span>
+                <span class="has-text-advanced">{{ 'dungeon_res_proof' | t }}</span><span>{{ wallet().proof | whole }}</span>
                 <span class="has-text-advanced">{{ 'dungeon_res_book' | t }}</span><span>{{ books() }}</span>
             </div>
             <p v-else class="has-text-grey">{{ 'dungeon_net_loading' | t }}</p>
@@ -183,10 +183,10 @@ const template = `
                 <h3 class="dungeonHead has-text-warning">{{ 'dungeon_sec_result' | t }} <small class="has-text-grey">{{ resultSub(r) }}</small></h3>
                 <p :class="r.cleared ? 'has-text-success' : 'has-text-danger'">{{ resultHead(r) }}</p>
                 <div class="dungeonGrid dungeonRewards">
-                    <span class="has-text-advanced">{{ 'dungeon_coins' | t }}</span><span class="has-text-warning">+{{ r.rewards.coins }}</span>
-                    <span class="has-text-advanced">{{ 'dungeon_res_train' | t }}</span><span>+{{ r.rewards.train }}</span>
-                    <span class="has-text-advanced">{{ 'dungeon_res_arcane' | t }}</span><span>+{{ r.rewards.arcane }}</span>
-                    <span class="has-text-advanced">{{ 'dungeon_res_proof' | t }}</span><span>+{{ r.rewards.proof }}</span>
+                    <span class="has-text-advanced">{{ 'dungeon_coins' | t }}</span><span class="has-text-warning">+{{ r.rewards.coins | whole }}</span>
+                    <span class="has-text-advanced">{{ 'dungeon_res_train' | t }}</span><span>+{{ r.rewards.train | whole }}</span>
+                    <span class="has-text-advanced">{{ 'dungeon_res_arcane' | t }}</span><span>+{{ r.rewards.arcane | whole }}</span>
+                    <span class="has-text-advanced">{{ 'dungeon_res_proof' | t }}</span><span>+{{ r.rewards.proof | whole }}</span>
                 </div>
                 <p class="has-text-grey">{{ 'dungeon_paid' | t }}<span v-if="r.members.length > 1"> · {{ bonusText(r.members.length) }}</span><span v-if="r.rewards.doubled" class="has-text-warning"> · {{ doubledText(r.rewards.doubled) }}</span></p>
                 <div v-show="!ui.closed[r.id]">
@@ -294,7 +294,7 @@ const template = `
                         <span class="has-text-grey" :key="'t' + i">{{ timeText(h.t) }}</span>
                         <span :key="'w' + i">{{ historyWhat(h) }}</span>
                         <span :key="'r' + i" :class="historyCleared(h) ? 'has-text-success' : 'has-text-danger'">{{ historyResult(h) }}</span>
-                        <span :key="'c' + i" class="has-text-warning num">+{{ h.rewards.coins }}</span>
+                        <span :key="'c' + i" class="has-text-warning num">+{{ h.rewards.coins | whole }}</span>
                     </template>
                 </div>
             </template>
@@ -307,7 +307,7 @@ const template = `
             <template v-if="me()">
                 <h3 class="dungeonHead has-text-warning">{{ 'dungeon_sec_wallet' | t }} <small class="has-text-grey">{{ 'dungeon_reset_short' | t }}</small></h3>
                 <div class="dungeonGrid dungeonWallet">
-                    <span class="has-text-advanced">{{ 'dungeon_coins' | t }}</span><span class="has-text-warning">{{ me().wallet.coins }}</span>
+                    <span class="has-text-advanced">{{ 'dungeon_coins' | t }}</span><span class="has-text-warning">{{ me().wallet.coins | whole }}</span>
                     <span class="has-text-advanced">{{ 'dungeon_today_earned' | t }}</span><span>{{ me().today.coins }} / {{ dailyCap }}</span>
                 </div>
                 <div class="dungeonBar dungeonDaily has-text-warning" role="progressbar" :aria-valuenow="me().today.coins" :aria-valuemax="dailyCap"><i :style="{ width: pct(me().today.coins, dailyCap) }"></i></div>
@@ -515,7 +515,7 @@ export function drawDungeon(){
             },
             walletText(){
                 const w = this.wallet();
-                return loc('dungeon_wallet', [w.coins, w.train, w.arcane, w.proof]);
+                return loc('dungeon_wallet', [w.coins, w.train, w.arcane, w.proof].map(wholeAmount));
             },
             cap(){ return state.heroCap(global); },
             expText(){
@@ -712,7 +712,8 @@ export function drawDungeon(){
             }
         },
         filters: {
-            t(key, ...args){ return loc(key, args); }
+            t(key, ...args){ return loc(key, args); },
+            whole(v){ return wholeAmount(v); }
         }
     });
 }
