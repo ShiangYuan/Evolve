@@ -215,4 +215,30 @@ describe('weekly rotating shop', () => {
         expect(r.body.items.map(i => i.kind).sort()).toEqual(['class_book', 'relic_reroll']);
         expect((await adm('POST', `/admin/accounts/${p.id}/grant`, { items: ['arcane_pack'] })).body.error).toBe('item_invalid');
     });
+
+    it('SV-MAT-1 fractional wallets from old easy runs are rounded once and logged', async () => {
+        const p = await player();
+        await runInDurableObject(stub(), (inst) => {
+            inst.sql.exec('UPDATE wallets SET train = ?, coins = ? WHERE account_id = ?', 13.899999999999999, 10.2, p.id);
+            inst.sql.exec("UPDATE settings SET value = '6' WHERE key = 'schema_version'");
+            inst.migrateWholeMats();
+            const w = inst.wallet(p.id);
+            expect(w.train).toBe(14);
+            expect(w.coins).toBe(10);
+            const t = inst.sql.exec("SELECT coins, train FROM transactions WHERE account_id = ? AND reason = 'round'", p.id).toArray();
+            expect(t.length).toBe(1);
+            expect(t[0].train).toBeCloseTo(0.1, 9);
+            expect(t[0].coins).toBeCloseTo(-0.2, 9);
+            inst.migrateWholeMats();
+            expect(inst.sql.exec("SELECT COUNT(*) AS n FROM transactions WHERE reason = 'round'").toArray()[0].n).toBe(1);
+        });
+    });
+
+    it('SV-MAT-2 wallet moves never store fractions', async () => {
+        const p = await player();
+        await runInDurableObject(stub(), (inst) => {
+            inst.move(p.id, { train: 0.3 * 3 }, 'run', null, T0);
+            expect(inst.wallet(p.id).train).toBe(1);
+        });
+    });
 });

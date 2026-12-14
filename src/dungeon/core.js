@@ -105,6 +105,12 @@ export function statCaps(cfg = config){
 
 // ---- Rewards ----
 
+// Materials and coins are whole numbers; old saves and runs may still hold float drift such as
+// 13.899999999999999, so anything shown to the player goes through this.
+export function wholeAmount(v){
+    return Math.round(Number(v) || 0);
+}
+
 // Rewards of one member for the floors that were won (SD 4b section 6, SD 4c section 5). A floor where this
 // member was lucky pays double; the daily first clear never doubles. A theme multiplies training manuals and
 // arcane dust and may drop dust from an easier difficulty. `bonus` is the party bonus, applied after doubling

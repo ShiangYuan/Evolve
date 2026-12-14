@@ -381,3 +381,17 @@ test('UT-BAL-3 rotation prices are tunable', () => {
     assert.deepEqual(validate({ 'rotation.pool.class_book.price': 100 }), []);
     assert.equal(merge({ 'rotation.pool.class_book.price': 100 }).rotation.pool.class_book.price, 100);
 });
+
+test('UT-MAT-1 amounts shown to the player are whole numbers', async () => {
+    const { wholeAmount } = await import('../src/dungeon/core.js');
+    assert.equal(wholeAmount(13.899999999999999), 14);
+    assert.equal(wholeAmount(0.3 * 3), 1);
+    assert.equal(wholeAmount(undefined), 0);
+    assert.equal(wholeAmount(8924), 8924);
+});
+
+test('UT-MAT-2 easy-run rewards are whole numbers', () => {
+    const floors = Array.from({ length: 7 }, (_, i) => ({ win: true, boss: i === 6, heroes: [{ lucky: i % 2 === 0 }] }));
+    const r = runRewards({ floors, cleared: true }, 0, 'easy', {});
+    ['coins', 'train', 'arcane', 'proof'].forEach(k => assert.ok(Number.isInteger(r[k]), `${k} = ${r[k]}`));
+});

@@ -54,6 +54,7 @@ export class Ledger extends DurableObject {
             this.migrateBalance();
             this.migrateCombat();
             this.migrateThemes();
+            this.migrateWholeMats();
             this.loadBalance();
         });
         ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
@@ -81,8 +82,31 @@ export class Ledger extends DurableObject {
         return r ? JSON.parse(r.value) : def;
     }
 
+    // schema_version 6 -> 7: easy runs before phase 4c paid fractional manuals (0.3 per floor), which left
+    // wallets like 13.899999999999999. Round every balance to the nearest whole number once and log the
+    // difference as a 'round' transaction so the transaction sums still match the wallets.
+    migrateWholeMats(){
+        if (this.setting('schema_version', 2) >= 7){ return; }
+        this.ctx.storage.transactionSync(() => {
+            this.rows('SELECT account_id, coins, train, arcane, proof FROM wallets').forEach(w => {
+                const delta = {};
+                MATS.forEach(k => { delta[k] = Math.round(w[k]) - w[k]; });
+                if (MATS.every(k => delta[k] === 0)){ return; }
+                this.sql.exec('UPDATE wallets SET coins = ?, train = ?, arcane = ?, proof = ? WHERE account_id = ?',
+                    ...MATS.map(k => Math.round(w[k])), w.account_id);
+                this.sql.exec(
+                    'INSERT INTO transactions (account_id, t, reason, ref, coins, train, arcane, proof) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    w.account_id, Date.now(), 'round', null, ...MATS.map(k => delta[k]));
+            });
+            this.sql.exec("INSERT INTO settings (key, value) VALUES ('schema_version', '7') ON CONFLICT (key) DO UPDATE SET value = '7'");
+        });
+    }
+
     // Adds `delta` ({coins, train, ...}) to the wallet and logs it. Throws `insufficient` if any balance would go negative.
-    move(accountId, delta, reason, ref, now){
+    // Amounts are always whole numbers: a fractional delta is a bug upstream, so it is rounded here rather than stored.
+    move(accountId, rawDelta, reason, ref, now){
+        const delta = {};
+        MATS.forEach(k => { delta[k] = Math.round(rawDelta[k] || 0); });
         const w = this.wallet(accountId);
         MATS.forEach(k => {
             if ((w[k] + (delta[k] || 0)) < 0){ throw new ApiError(422, 'insufficient'); }

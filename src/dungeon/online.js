@@ -6,6 +6,7 @@ import { messageQueue } from '../functions.js';
 import { config } from './config.js';
 import { session, api, newReqId } from './net.js';
 import * as state from './state.js';
+import { wholeAmount } from './core.js';
 import { refreshDungeonUI } from './ui.js';
 import * as live from './live.js';
 import { appliedBalance } from './balance.js';
@@ -44,7 +45,7 @@ export function applyMe(me){
         if (session.announced[r.id]){ return; }
         session.announced[r.id] = true;
         if (prev){
-            messageQueue(loc('dungeon_msg_settled', [r.rewards.coins, r.rewards.train, r.rewards.arcane, r.rewards.proof]), 'info', false, ['events']);
+            messageQueue(loc('dungeon_msg_settled', [r.rewards.coins, r.rewards.train, r.rewards.arcane, r.rewards.proof].map(wholeAmount)), 'info', false, ['events']);
         }
     });
 }
